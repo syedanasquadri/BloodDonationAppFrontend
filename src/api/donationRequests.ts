@@ -7,6 +7,8 @@ export type DonationRequestStatus =
   | "REJECTED"
   | "CANCELLED";
 
+export type UrgencyLevel = "CRITICAL" | "WITHIN_24H" | "SCHEDULED";
+
 export type CounterpartyUser = {
   id: number;
   name: string;
@@ -22,6 +24,9 @@ export type ReceivedDonationRequest = {
   donorId: number;
   bloodGroup: BloodGroup;
   status: DonationRequestStatus;
+  hospitalName?: string | null;
+  hospitalCity?: string | null;
+  urgency?: UrgencyLevel;
   createdAt: string;
   updatedAt: string;
   requester?: CounterpartyUser | null;
@@ -33,6 +38,9 @@ export type SentDonationRequest = {
   donorId: number;
   bloodGroup: BloodGroup;
   status: DonationRequestStatus;
+  hospitalName?: string | null;
+  hospitalCity?: string | null;
+  urgency?: UrgencyLevel;
   createdAt: string;
   updatedAt: string;
   donor?: CounterpartyUser | null;
@@ -45,14 +53,41 @@ export type DonationRequestDecision = "ACCEPTED" | "REJECTED";
 export type CreateDonationRequestInput = {
   donorId: number;
   bloodGroup: string;
+  hospitalName?: string | null;
+  hospitalCity?: string | null;
+  urgency?: UrgencyLevel;
+};
+
+let pendingSheetDetails: {
+  hospitalName?: string;
+  hospitalCity?: string;
+  urgency?: UrgencyLevel;
+} | null = null;
+
+export const setPendingDonationRequestDetails = (
+  details: {
+    hospitalName?: string;
+    hospitalCity?: string;
+    urgency?: UrgencyLevel;
+  } | null,
+) => {
+  pendingSheetDetails = details;
 };
 
 export const createDonationRequest = async (
   request: CreateDonationRequestInput
 ) => {
+  const mergedPayload: CreateDonationRequestInput = {
+    ...request,
+    hospitalName: request.hospitalName ?? pendingSheetDetails?.hospitalName,
+    hospitalCity: request.hospitalCity ?? pendingSheetDetails?.hospitalCity,
+    urgency: request.urgency ?? pendingSheetDetails?.urgency ?? "WITHIN_24H",
+  };
+  pendingSheetDetails = null;
+
   const response = await apiClient.post(
     "/api/donation-requests",
-    request
+    mergedPayload
   );
 
   return response.data;
