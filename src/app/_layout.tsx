@@ -13,7 +13,7 @@ function RootNavigator() {
     if (isLoading) return;
 
     const inAuthGroup = segments[0] === "(auth)";
-    const currentScreen = segments[1];
+    const currentScreen = (segments as readonly string[])[1];
 
     if (!isAuthenticated && !inAuthGroup) {
       router.replace("/(auth)/login");

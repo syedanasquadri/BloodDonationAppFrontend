@@ -1,14 +1,21 @@
+import { useEffect, useState } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getBloodGroupLabel } from "@/constants/bloodGroups";
 import type { DonorSearchResult } from "@/types/donorTypes";
+import {
+  setPendingDonationRequestDetails,
+  type UrgencyLevel,
+} from "@/api/donationRequests";
 
 type Props = {
   donor: DonorSearchResult | null;
@@ -16,8 +23,42 @@ type Props = {
   sending: boolean;
   error: string | null;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: (details?: {
+    hospitalName?: string;
+    hospitalCity?: string;
+    urgency?: UrgencyLevel;
+  }) => void;
 };
+
+const URGENCY_OPTIONS: Array<{
+  label: string;
+  value: UrgencyLevel;
+  activeBg: string;
+  activeText: string;
+  activeBorder: string;
+}> = [
+  {
+    label: "Critical",
+    value: "CRITICAL",
+    activeBg: "bg-red-50",
+    activeText: "text-red-700",
+    activeBorder: "border-red-500",
+  },
+  {
+    label: "Within 24h",
+    value: "WITHIN_24H",
+    activeBg: "bg-amber-50",
+    activeText: "text-amber-700",
+    activeBorder: "border-amber-500",
+  },
+  {
+    label: "Scheduled",
+    value: "SCHEDULED",
+    activeBg: "bg-blue-50",
+    activeText: "text-blue-700",
+    activeBorder: "border-blue-500",
+  },
+];
 
 export default function DonationRequestSheet({
   donor,
@@ -28,6 +69,19 @@ export default function DonationRequestSheet({
   onConfirm,
 }: Props) {
   const insets = useSafeAreaInsets();
+  const [urgency, setUrgency] = useState<UrgencyLevel>("WITHIN_24H");
+  const [hospitalName, setHospitalName] = useState("");
+  const [hospitalCity, setHospitalCity] = useState("");
+
+  useEffect(() => {
+    if (!visible) {
+      setUrgency("WITHIN_24H");
+      setHospitalName("");
+      setHospitalCity("");
+      setPendingDonationRequestDetails(null);
+    }
+  }, [visible]);
+
   const location = [donor?.city, donor?.state]
     .map((part) => part?.trim())
     .filter((part): part is string => Boolean(part))
@@ -39,8 +93,33 @@ export default function DonationRequestSheet({
         : `${donor.distanceKm} km away`
       : null;
   const locationDetails = [location, distanceText].filter(Boolean).join(" · ");
+
   const dismiss = () => {
-    if (!sending) onClose();
+    if (!sending) {
+      setPendingDonationRequestDetails(null);
+      setUrgency("WITHIN_24H");
+      setHospitalName("");
+      setHospitalCity("");
+      onClose();
+    }
+  };
+
+  const handleConfirm = () => {
+    if (sending || !donor) return;
+    const trimmedHospital = hospitalName.trim() || undefined;
+    const trimmedCity = hospitalCity.trim() || undefined;
+
+    setPendingDonationRequestDetails({
+      hospitalName: trimmedHospital,
+      hospitalCity: trimmedCity,
+      urgency,
+    });
+
+    onConfirm({
+      hospitalName: trimmedHospital,
+      hospitalCity: trimmedCity,
+      urgency,
+    });
   };
 
   return (
@@ -63,74 +142,143 @@ export default function DonationRequestSheet({
           disabled={sending}
         />
         <View
-          className="rounded-t-[28px] border-t border-border bg-background px-5 pt-3"
+          className="max-h-[90%] rounded-t-[28px] border-t border-border bg-background px-5 pt-3"
           style={{ paddingBottom: Math.max(insets.bottom, 20) + 16 }}
         >
-          <View className="mb-5 flex-row items-center justify-between">
+          <View className="mb-4 flex-row items-center justify-between">
             <View className="h-1.5 w-10 rounded-full bg-border" />
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Close"
-              className="h-10 w-10 items-center justify-center rounded-full bg-white"
+              className="h-10 w-10 items-center justify-center rounded-full bg-white border border-border"
               onPress={dismiss}
               disabled={sending}
             >
               <Text className="text-xl text-muted">×</Text>
             </Pressable>
           </View>
-          <Text className="text-2xl font-bold text-text">Send a request?</Text>
-          <Text className="mb-5 mt-2 text-sm leading-5 text-muted">
-            Your donation request will be sent directly to this donor.
-          </Text>
-          {donor && (
-            <View className="mb-5 rounded-2xl border border-border bg-white p-4">
-              <View className="flex-row items-center justify-between">
-                <View className="mr-3 flex-1">
-                  <Text className="text-xs font-medium uppercase tracking-wide text-muted">
-                    Selected donor
-                  </Text>
-                  <Text className="mt-1 text-lg font-bold text-text">
-                    {donor.name}
-                  </Text>
-                  {locationDetails ? (
-                    <Text className="mt-1 text-sm text-muted">{locationDetails}</Text>
-                  ) : null}
-                </View>
-                <View className="rounded-full bg-red-50 px-4 py-2">
-                  <Text className="font-bold text-primary">
-                    {getBloodGroupLabel(donor.bloodGroup)}
-                  </Text>
+
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Text className="text-2xl font-bold text-text">Send a request?</Text>
+            <Text className="mb-4 mt-1 text-sm leading-5 text-muted">
+              Your donation request will be sent directly to this donor.
+            </Text>
+
+            {donor && (
+              <View className="mb-4 rounded-2xl border border-border bg-white p-4">
+                <View className="flex-row items-center justify-between">
+                  <View className="mr-3 flex-1">
+                    <Text className="text-xs font-medium uppercase tracking-wide text-muted">
+                      Selected donor
+                    </Text>
+                    <Text className="mt-1 text-lg font-bold text-text">
+                      {donor.name}
+                    </Text>
+                    {locationDetails ? (
+                      <Text className="mt-1 text-sm text-muted">{locationDetails}</Text>
+                    ) : null}
+                  </View>
+                  <View className="rounded-full bg-red-50 px-4 py-2">
+                    <Text className="font-bold text-primary">
+                      {getBloodGroupLabel(donor.bloodGroup)}
+                    </Text>
+                  </View>
                 </View>
               </View>
-            </View>
-          )}
-          {error ? (
-            <View className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3">
-              <Text className="text-sm leading-5 text-error">{error}</Text>
-            </View>
-          ) : null}
-          <Pressable
-            accessibilityRole="button"
-            className={`mb-3 h-[52px] items-center justify-center rounded-xl ${sending ? "bg-muted" : "bg-primary"}`}
-            onPress={onConfirm}
-            disabled={sending || !donor}
-          >
-            <Text className="font-bold text-white">
-              {sending ? "Sending Request..." : "Confirm & Send Request"}
+            )}
+
+            {/* Urgency Selector Pills */}
+            <Text className="mb-2 text-sm font-semibold text-text">
+              Urgency Level
             </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            className="h-12 items-center justify-center rounded-xl"
-            onPress={dismiss}
-            disabled={sending}
-          >
-            <Text
-              className={`font-semibold ${sending ? "text-muted" : "text-text"}`}
+            <View className="mb-4 flex-row gap-2">
+              {URGENCY_OPTIONS.map((option) => {
+                const isSelected = urgency === option.value;
+                return (
+                  <Pressable
+                    key={option.value}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Select urgency ${option.label}`}
+                    onPress={() => setUrgency(option.value)}
+                    disabled={sending}
+                    className={`flex-1 items-center justify-center rounded-xl border py-2.5 px-1 ${
+                      isSelected
+                        ? `${option.activeBg} ${option.activeBorder}`
+                        : "border-border bg-white"
+                    }`}
+                  >
+                    <Text
+                      className={`text-xs font-bold ${
+                        isSelected ? option.activeText : "text-muted"
+                      }`}
+                    >
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {/* Hospital / Clinic Name */}
+            <Text className="mb-1.5 text-sm font-semibold text-text">
+              Hospital / Clinic Name (Optional)
+            </Text>
+            <TextInput
+              className="mb-3 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text"
+              placeholder="e.g., Apollo Hospital"
+              placeholderTextColor="#9CA3AF"
+              value={hospitalName}
+              onChangeText={setHospitalName}
+              maxLength={120}
+              editable={!sending}
+            />
+
+            {/* Area / City */}
+            <Text className="mb-1.5 text-sm font-semibold text-text">
+              Area / City (Optional)
+            </Text>
+            <TextInput
+              className="mb-4 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text"
+              placeholder="e.g., Indiranagar, Bengaluru"
+              placeholderTextColor="#9CA3AF"
+              value={hospitalCity}
+              onChangeText={setHospitalCity}
+              maxLength={100}
+              editable={!sending}
+            />
+
+            {error ? (
+              <View className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3">
+                <Text className="text-sm leading-5 text-error">{error}</Text>
+              </View>
+            ) : null}
+
+            <Pressable
+              accessibilityRole="button"
+              className={`mb-3 h-[52px] items-center justify-center rounded-xl ${sending ? "bg-muted" : "bg-primary"}`}
+              onPress={handleConfirm}
+              disabled={sending || !donor}
             >
-              Cancel
-            </Text>
-          </Pressable>
+              <Text className="font-bold text-white">
+                {sending ? "Sending Request..." : "Confirm & Send Request"}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              className="h-12 items-center justify-center rounded-xl"
+              onPress={dismiss}
+              disabled={sending}
+            >
+              <Text
+                className={`font-semibold ${sending ? "text-muted" : "text-text"}`}
+              >
+                Cancel
+              </Text>
+            </Pressable>
+          </ScrollView>
         </View>
       </KeyboardAvoidingView>
     </Modal>

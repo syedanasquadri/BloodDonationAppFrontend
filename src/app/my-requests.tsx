@@ -13,6 +13,7 @@ import { getSentDonationRequests } from "@/api/donationRequests";
 import type {
   DonationRequestRecord,
   DonationRequestStatus,
+  UrgencyLevel,
 } from "@/api/donationRequests";
 import { getBloodGroupLabel } from "@/constants/bloodGroups";
 
@@ -35,6 +36,30 @@ const getStatusStyle = (status: DonationRequestStatus) => {
     case "REJECTED":
     case "CANCELLED":
       return { badge: "bg-red-50", text: "text-error" };
+  }
+};
+
+const getUrgencyStyle = (urgency?: UrgencyLevel) => {
+  switch (urgency) {
+    case "CRITICAL":
+      return {
+        label: "Critical",
+        badge: "bg-red-50 border border-red-200",
+        text: "text-red-700",
+      };
+    case "SCHEDULED":
+      return {
+        label: "Scheduled",
+        badge: "bg-blue-50 border border-blue-200",
+        text: "text-blue-700",
+      };
+    case "WITHIN_24H":
+    default:
+      return {
+        label: "Within 24h",
+        badge: "bg-amber-50 border border-amber-200",
+        text: "text-amber-700",
+      };
   }
 };
 
@@ -188,6 +213,8 @@ export default function MyRequestsScreen() {
 
       {requests.map((request) => {
         const statusStyle = getStatusStyle(request.status);
+        const urgencyStyle = getUrgencyStyle(request.urgency);
+        const hasHospitalDetails = Boolean(request.hospitalName || request.hospitalCity);
         const createdAt = formatDate(request.createdAt);
         const donorName = request.donor?.name ?? `Donor #${request.donorId}`;
         const location = [request.donor?.city, request.donor?.state]
@@ -211,10 +238,17 @@ export default function MyRequestsScreen() {
                   {location ? location : `Request #${request.id}`}
                 </Text>
               </View>
-              <View className={`rounded-full px-3 py-1.5 ${statusStyle.badge}`}>
-                <Text className={`text-xs font-bold ${statusStyle.text}`}>
-                  {request.status}
-                </Text>
+              <View className="flex-row items-center gap-1.5">
+                <View className={`rounded-full px-2.5 py-1 ${urgencyStyle.badge}`}>
+                  <Text className={`text-[11px] font-bold ${urgencyStyle.text}`}>
+                    {urgencyStyle.label}
+                  </Text>
+                </View>
+                <View className={`rounded-full px-3 py-1.5 ${statusStyle.badge}`}>
+                  <Text className={`text-xs font-bold ${statusStyle.text}`}>
+                    {request.status}
+                  </Text>
+                </View>
               </View>
             </View>
 
@@ -234,6 +268,24 @@ export default function MyRequestsScreen() {
                 </View>
               ) : null}
             </View>
+
+            {hasHospitalDetails ? (
+              <View className="mt-3 flex-row items-center rounded-xl border border-border/70 bg-[#FAF8F5] p-3">
+                <Text className="mr-2.5 text-base">🏥</Text>
+                <View className="flex-1">
+                  {request.hospitalName ? (
+                    <Text className="text-sm font-bold text-text">
+                      {request.hospitalName}
+                    </Text>
+                  ) : null}
+                  {request.hospitalCity ? (
+                    <Text className="text-xs text-muted">
+                      {request.hospitalCity}
+                    </Text>
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
 
             {isAccepted && phone ? (
               <View className="mt-4 rounded-xl border border-green-200 bg-green-50/70 p-3.5">
