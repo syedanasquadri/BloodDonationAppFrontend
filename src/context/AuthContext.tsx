@@ -13,15 +13,28 @@ import {
 } from "@/lib/token-storage";
 import { logoutSession } from "@/api/auth";
 import { getCurrentUserProfile, type UserProfile } from "@/api/users";
+import { queryClient } from "@/lib/query-client";
+import { queryKeys } from "@/lib/query-keys";
+import { captureException } from "@/lib/sentry";
 import { subscribeToAuthInvalidation } from "./auth-events";
 import { sessionCoordinator } from "./session-coordinator";
+
+const isOnboardingRequired = (profile: UserProfile): boolean => {
+  if (typeof profile.needsOnboarding === "boolean") {
+    return profile.needsOnboarding;
+  }
+
+  return !profile.phone?.trim() || profile.bloodGroup === null;
+};
 
 interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
+  needsOnboarding: boolean | null;
   user: UserProfile | null;
-  refreshUser: () => Promise<void>;
-  login: () => Promise<void>;
+  refreshUser: () => Promise<UserProfile | null>;
+  setAuthUser: (profile: UserProfile) => void;
+  login: (initialNeedsOnboarding?: boolean) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -30,29 +43,44 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [needsOnboarding, setNeedsOnboarding] = useState<boolean | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
 
-  const fetchProfile = useCallback(async () => {
+  const setAuthUser = useCallback((profile: UserProfile) => {
+    setUser(profile);
+    setNeedsOnboarding(isOnboardingRequired(profile));
+    queryClient.setQueryData(queryKeys.profile, profile);
+  }, []);
+
+  const fetchProfile = useCallback(async (): Promise<UserProfile | null> => {
     try {
-      const profile = await getCurrentUserProfile();
-      setUser(profile);
+      const profile = await queryClient.fetchQuery({
+        queryKey: queryKeys.profile,
+        queryFn: ({ signal }) => getCurrentUserProfile(signal),
+      });
+      setAuthUser(profile);
+      return profile;
     } catch {
       // User profile can fail silently if network is unavailable
+      return null;
     }
-  }, []);
+  }, [setAuthUser]);
 
   useEffect(() => {
     if (isAuthenticated) {
-      fetchProfile();
+      void fetchProfile();
     } else {
       setUser(null);
+      setNeedsOnboarding(null);
     }
   }, [isAuthenticated, fetchProfile]);
 
   useEffect(() => {
     const unsubscribe = subscribeToAuthInvalidation(() => {
+      queryClient.clear();
       setIsAuthenticated(false);
       setUser(null);
+      setNeedsOnboarding(null);
     });
 
     const restoreSession = async () => {
@@ -70,6 +98,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setIsAuthenticated(hasSession);
       } catch (error) {
         console.error("Session restoration failed:", error);
+        captureException(error, { area: "AuthContext.restoreSession" });
         setIsAuthenticated(false);
       } finally {
         setIsLoading(false);
@@ -84,7 +113,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = async () => {
     const refreshSettled = sessionCoordinator.beginLogout();
+    queryClient.clear();
     setIsAuthenticated(false);
+    setNeedsOnboarding(null);
 
     try {
       await refreshSettled;
@@ -93,7 +124,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (refreshToken) {
         await logoutSession(refreshToken);
       }
-    } catch (error) {
+    } catch {
       console.warn("Server logout failed; clearing the local session.");
     } finally {
       try {
@@ -101,11 +132,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } finally {
         sessionCoordinator.clearRefreshTokenForLogout();
         setIsAuthenticated(false);
+        setNeedsOnboarding(null);
       }
     }
   };
 
-  const login = async () => {
+  const login = async (initialNeedsOnboarding?: boolean) => {
     const [accessToken, refreshToken] = await Promise.all([
       getAccessToken(),
       getRefreshToken(),
@@ -113,7 +145,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     if (!accessToken || !refreshToken) {
       setIsAuthenticated(false);
+      setNeedsOnboarding(null);
       throw new Error("Authentication tokens were not persisted.");
+    }
+
+    if (typeof initialNeedsOnboarding === "boolean") {
+      setNeedsOnboarding(initialNeedsOnboarding);
     }
 
     sessionCoordinator.activateSession();
@@ -125,8 +162,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         isAuthenticated,
         isLoading,
+        needsOnboarding,
         user,
         refreshUser: fetchProfile,
+        setAuthUser,
         login,
         logout,
       }}

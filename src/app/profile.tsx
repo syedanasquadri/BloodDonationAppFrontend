@@ -1,30 +1,32 @@
-import axios from "axios";
+import { isAxiosError } from "axios";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
   ScrollView,
+  Switch,
   Text,
   TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getCurrentUserProfile,
   updateUserProfile,
 } from "@/api/users";
 import type {
   UpdateUserProfileInput,
-  UserProfile,
 } from "@/api/users";
 import { BLOOD_GROUPS, getBloodGroupLabel } from "@/constants/bloodGroups";
 import type { BloodGroup } from "@/constants/bloodGroups";
 import { useAuth } from "@/context/AuthContext";
 import { getCurrentLocationWithAddress } from "@/lib/location";
+import { queryKeys } from "@/lib/query-keys";
 
 const getErrorMessage = (error: unknown): string => {
-  if (axios.isAxiosError(error)) {
+  if (isAxiosError(error)) {
     const responseMessage = error.response?.data?.message;
     if (typeof responseMessage === "string") return responseMessage;
     if (!error.response) return "Check your connection and try again.";
@@ -34,7 +36,7 @@ const getErrorMessage = (error: unknown): string => {
 };
 
 const getSaveErrorMessage = (error: unknown): string => {
-  if (axios.isAxiosError(error)) {
+  if (isAxiosError(error)) {
     const responseMessage = error.response?.data?.message;
     if (typeof responseMessage === "string") return responseMessage;
     if (!error.response) return "Check your connection and try again.";
@@ -43,9 +45,9 @@ const getSaveErrorMessage = (error: unknown): string => {
   return "Unable to save your profile. Please try again.";
 };
 
-const getInitials = (name: string) =>
+const getInitials = (name?: string | null) =>
   name
-    .trim()
+    ?.trim()
     .split(/\s+/)
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase())
@@ -89,19 +91,44 @@ function EditField({ label, value, onChangeText, editable = true }: EditFieldPro
 
 export default function ProfileScreen() {
   const router = useRouter();
-  const { logout, refreshUser } = useAuth();
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [retryKey, setRetryKey] = useState(0);
+  const queryClient = useQueryClient();
+  const { logout, setAuthUser } = useAuth();
   const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [draft, setDraft] = useState<UpdateUserProfileInput>({});
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationStatus, setLocationStatus] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const profileQuery = useQuery({
+    queryKey: queryKeys.profile,
+    queryFn: ({ signal }) => getCurrentUserProfile(signal),
+  });
+
+  const updateProfileMutation = useMutation({
+    mutationFn: ({
+      userId,
+      input,
+    }: {
+      userId: number;
+      input: UpdateUserProfileInput;
+    }) => updateUserProfile(userId, input),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(queryKeys.profile, updated);
+      setAuthUser(updated);
+      setEditing(false);
+      setSaveError(null);
+    },
+    onError: (error) => {
+      setSaveError(getSaveErrorMessage(error));
+    },
+  });
+
+  const profile = profileQuery.data ?? null;
+  const loading = profileQuery.isPending;
+  const loadError = profileQuery.error ? getErrorMessage(profileQuery.error) : null;
+  const saving = updateProfileMutation.isPending;
 
   useEffect(() => {
     return () => {
@@ -121,39 +148,16 @@ export default function ProfileScreen() {
     }, durationMs);
   };
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-
-    setLoading(true);
-    setLoadError(null);
-    getCurrentUserProfile(controller.signal)
-      .then((data) => {
-        if (active) setProfile(data);
-      })
-      .catch((error: unknown) => {
-        if (active && !controller.signal.aborted) {
-          setLoadError(getErrorMessage(error));
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [retryKey]);
-
   const beginEditing = () => {
     if (!profile) return;
     if (statusTimerRef.current) {
       clearTimeout(statusTimerRef.current);
     }
     setDraft({
-      name: profile.name,
-      bloodGroup: profile.bloodGroup,
+      name: profile.name ?? "",
+      phone: profile.phone?.replace(/^\+91/, "") ?? "",
+      bloodGroup: profile.bloodGroup ?? undefined,
+      isAvailable: profile.isAvailable,
       address: profile.address,
       city: profile.city,
       state: profile.state,
@@ -208,31 +212,37 @@ export default function ProfileScreen() {
       setSaveError("Name is required.");
       return;
     }
+    const cleanedPhone = draft.phone?.trim() ?? "";
+    if (!/^[6-9]\d{9}$/.test(cleanedPhone)) {
+      setSaveError("Enter a valid 10-digit Indian mobile number.");
+      return;
+    }
     if (!draft.bloodGroup) {
       setSaveError("Select your blood group.");
       return;
     }
 
-    setSaving(true);
     setSaveError(null);
-    try {
-      const updated = await updateUserProfile(profile.id, {
-        name: draft.name.trim(),
-        bloodGroup: draft.bloodGroup,
-        address: draft.address?.trim() || null,
-        city: draft.city?.trim() || null,
-        state: draft.state?.trim() || null,
-        latitude: draft.latitude !== undefined ? draft.latitude : profile.latitude,
-        longitude: draft.longitude !== undefined ? draft.longitude : profile.longitude,
-      });
-      setProfile((current) => (current ? { ...current, ...updated } : current));
-      void refreshUser();
-      setEditing(false);
-    } catch (error) {
-      setSaveError(getSaveErrorMessage(error));
-    } finally {
-      setSaving(false);
-    }
+    await updateProfileMutation
+      .mutateAsync({
+        userId: profile.id,
+        input: {
+          name: draft.name.trim(),
+          phone: cleanedPhone,
+          bloodGroup: draft.bloodGroup,
+          isAvailable: draft.isAvailable ?? profile.isAvailable,
+          address: draft.address?.trim() || null,
+          city: draft.city?.trim() || null,
+          state: draft.state?.trim() || null,
+          latitude:
+            draft.latitude !== undefined ? draft.latitude : profile.latitude,
+          longitude:
+            draft.longitude !== undefined
+              ? draft.longitude
+              : profile.longitude,
+        },
+      })
+      .catch(() => {});
   };
 
   const handleLogout = async () => {
@@ -279,7 +289,7 @@ export default function ProfileScreen() {
             <Text className="mb-4 text-center text-error">{loadError}</Text>
             <Pressable
               className="rounded-xl bg-primary px-6 py-3"
-              onPress={() => setRetryKey((key) => key + 1)}
+              onPress={() => void profileQuery.refetch()}
             >
               <Text className="font-bold text-white">Retry</Text>
             </Pressable>
@@ -293,18 +303,24 @@ export default function ProfileScreen() {
                 </Text>
               </View>
               <Text className="mt-4 text-2xl font-bold text-text">
-                {profile.name}
+                {profile.name ?? "Complete your profile"}
               </Text>
-              <Text className="mt-1 text-base text-muted">{profile.phone}</Text>
+              <Text className="mt-1 text-base text-muted">
+                {profile.phone ?? "No phone added"}
+              </Text>
               <View className="mt-4 rounded-full bg-red-50 px-4 py-2">
                 <Text className="font-bold text-primary">
-                  {getBloodGroupLabel(profile.bloodGroup)}
+                  {profile.bloodGroup
+                    ? getBloodGroupLabel(profile.bloodGroup)
+                    : "Blood group not set"}
                 </Text>
               </View>
               <Text
-                className={`mt-3 text-sm font-semibold ${profile.isPhoneVerified ? "text-success" : "text-muted"}`}
+                className={`mt-3 text-sm font-semibold ${profile.isAvailable ? "text-success" : "text-muted"}`}
               >
-                {profile.isPhoneVerified ? "Phone verified" : "Phone not verified"}
+                {profile.isAvailable
+                  ? "Available to donate"
+                  : "Currently unavailable"}
               </Text>
             </View>
 
@@ -318,6 +334,41 @@ export default function ProfileScreen() {
                   value={draft.name ?? ""}
                   onChangeText={(value) => setDraftText("name", value)}
                 />
+                <View className="mb-4">
+                  <Text className="mb-2 text-sm font-semibold text-text">
+                    Mobile Number
+                  </Text>
+                  <View className="flex-row items-center rounded-xl border border-border bg-white px-4">
+                    <Text className="mr-2 font-semibold text-text">+91</Text>
+                    <TextInput
+                      className="flex-1 py-3 text-text"
+                      value={draft.phone ?? ""}
+                      keyboardType="phone-pad"
+                      maxLength={10}
+                      onChangeText={(value) =>
+                        setDraft((current) => ({
+                          ...current,
+                          phone: value.replace(/\D/g, ""),
+                        }))
+                      }
+                      editable={!saving}
+                    />
+                  </View>
+                </View>
+                <View className="mb-4 flex-row items-center justify-between rounded-xl border border-border bg-white px-4 py-3">
+                  <Text className="text-sm font-semibold text-text">
+                    Available to Donate
+                  </Text>
+                  <Switch
+                    value={draft.isAvailable ?? true}
+                    onValueChange={(value) =>
+                      setDraft((current) => ({ ...current, isAvailable: value }))
+                    }
+                    disabled={saving}
+                    trackColor={{ false: "#D1D5DB", true: "#B42335" }}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
                 <Text className="mb-2 text-sm font-semibold text-text">
                   Blood group
                 </Text>
@@ -386,9 +437,6 @@ export default function ProfileScreen() {
                   value={draft.state ?? ""}
                   onChangeText={(value) => setDraftText("state", value)}
                 />
-                <Text className="mb-4 text-sm text-muted">
-                  Phone number changes are not available here.
-                </Text>
                 {saveError ? (
                   <Text className="mb-4 text-sm text-error">{saveError}</Text>
                 ) : null}
@@ -420,8 +468,12 @@ export default function ProfileScreen() {
                   <Detail label="Name" value={profile.name} />
                   <Detail label="Phone" value={profile.phone} />
                   <Detail
-                    label="Phone verification"
-                    value={profile.isPhoneVerified ? "Verified" : "Not verified"}
+                    label="Donor status"
+                    value={
+                      profile.isAvailable
+                        ? "Available to donate"
+                        : "Unavailable"
+                    }
                   />
                 </View>
 
