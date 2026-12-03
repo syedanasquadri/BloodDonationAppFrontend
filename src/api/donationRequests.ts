@@ -9,6 +9,12 @@ export type DonationRequestStatus =
 
 export type UrgencyLevel = "CRITICAL" | "WITHIN_24H" | "SCHEDULED";
 
+export type BroadcastStatus =
+  | "PENDING"
+  | "ACCEPTED"
+  | "CANCELLED"
+  | "EXHAUSTED";
+
 export type CounterpartyUser = {
   id: number;
   name: string;
@@ -53,6 +59,36 @@ export type DonationRequestDecision = "ACCEPTED" | "REJECTED";
 export type CreateDonationRequestInput = {
   donorId: number;
   bloodGroup: string;
+  hospitalName?: string | null;
+  hospitalCity?: string | null;
+  urgency?: UrgencyLevel;
+};
+
+export type EmergencyBroadcastRecord = {
+  id: number;
+  requesterId: number;
+  bloodGroup: BloodGroup;
+  hospitalName?: string | null;
+  hospitalCity?: string | null;
+  urgency: UrgencyLevel;
+  latitude?: number | null;
+  longitude?: number | null;
+  status: BroadcastStatus;
+  currentWave: number;
+  notifiedDonorIds: number[];
+  notifiedCount: number;
+  lastWaveNotifiedCount?: number;
+  nextWaveAt: string | null;
+  acceptedDonorId?: number | null;
+  acceptedDonor?: CounterpartyUser | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type TriggerBroadcastInput = {
+  bloodGroup: BloodGroup;
+  lat?: number;
+  lng?: number;
   hospitalName?: string | null;
   hospitalCity?: string | null;
   urgency?: UrgencyLevel;
@@ -122,6 +158,38 @@ export const updateDonationRequestStatus = async (
   const response = await apiClient.patch<ReceivedDonationRequest>(
     `/api/donation-requests/${id}/status`,
     { status },
+  );
+
+  return response.data;
+};
+
+export const triggerEmergencyBroadcast = async (
+  input: TriggerBroadcastInput,
+): Promise<EmergencyBroadcastRecord> => {
+  const response = await apiClient.post<EmergencyBroadcastRecord>(
+    "/api/donation-requests/broadcast",
+    input,
+  );
+
+  return response.data;
+};
+
+export const getMyBroadcasts = async (
+  signal?: AbortSignal,
+): Promise<EmergencyBroadcastRecord[]> => {
+  const response = await apiClient.get<EmergencyBroadcastRecord[]>(
+    "/api/donation-requests/broadcasts",
+    { signal },
+  );
+
+  return response.data;
+};
+
+export const cancelEmergencyBroadcast = async (
+  id: number,
+): Promise<EmergencyBroadcastRecord> => {
+  const response = await apiClient.patch<EmergencyBroadcastRecord>(
+    `/api/donation-requests/broadcast/${id}/cancel`,
   );
 
   return response.data;
