@@ -1,4 +1,4 @@
-import axios from "axios";
+import { isAxiosError } from "axios";
 import { useEffect, useState } from "react";
 import {
   Alert,
@@ -9,6 +9,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   cancelEmergencyBroadcast,
   getMyBroadcasts,
@@ -16,7 +17,6 @@ import {
 } from "@/api/donationRequests";
 import type {
   BroadcastStatus,
-  DonationRequestRecord,
   DonationRequestStatus,
   EmergencyBroadcastRecord,
   UrgencyLevel,
@@ -24,9 +24,10 @@ import type {
 import { getBloodGroupLabel } from "@/constants/bloodGroups";
 import { useNotifications } from "@/context/NotificationContext";
 import { formatBroadcastWaveStatus } from "@/lib/broadcastFormat";
+import { queryKeys } from "@/lib/query-keys";
 
 const getErrorMessage = (error: unknown): string => {
-  if (axios.isAxiosError(error)) {
+  if (isAxiosError(error)) {
     const responseMessage = error.response?.data?.message;
     if (typeof responseMessage === "string") return responseMessage;
     if (!error.response) return "Check your connection and try again.";
@@ -128,67 +129,44 @@ const getBroadcastStatusStyle = (status: BroadcastStatus) => {
 };
 
 export default function MyRequestsScreen() {
+  const queryClient = useQueryClient();
   const { latestBroadcastUpdate } = useNotifications();
-  const [requests, setRequests] = useState<DonationRequestRecord[]>([]);
-  const [broadcasts, setBroadcasts] = useState<EmergencyBroadcastRecord[]>([]);
   const [cancellingBroadcastId, setCancellingBroadcastId] = useState<
     number | null
   >(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [loading, setLoading] = useState(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-
-    const loadRequests = async () => {
-      setError(null);
-      if (reloadKey === 0) setLoading(true);
-      else setRefreshing(true);
-
-      try {
-        const [sentData, broadcastData] = await Promise.all([
-          getSentDonationRequests(controller.signal),
-          getMyBroadcasts(controller.signal),
-        ]);
-        if (active) {
-          setRequests(sentData);
-          setBroadcasts(broadcastData);
-        }
-      } catch (loadError) {
-        if (active && !controller.signal.aborted) {
-          setError(getErrorMessage(loadError));
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-          setRefreshing(false);
-          setHasLoaded(true);
-        }
-      }
-    };
-
-    void loadRequests();
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [reloadKey]);
+  const {
+    data: requests = [],
+    isPending,
+    isRefetching,
+    isFetched,
+    error: queryError,
+    refetch,
+  } = useQuery({
+    queryKey: queryKeys.sentRequests,
+    queryFn: ({ signal }) => getSentDonationRequests(signal),
+  });
+  const broadcastsQuery = useQuery({
+    queryKey: queryKeys.myBroadcasts,
+    queryFn: ({ signal }) => getMyBroadcasts(signal),
+  });
+  const broadcasts = broadcastsQuery.data ?? [];
+  const refreshing = (isRefetching || broadcastsQuery.isRefetching) && !isPending;
+  const isFetching = isPending || isRefetching || broadcastsQuery.isPending || broadcastsQuery.isRefetching;
+  const error = queryError || broadcastsQuery.error
+    ? getErrorMessage(queryError ?? broadcastsQuery.error)
+    : null;
 
   useEffect(() => {
     if (!latestBroadcastUpdate) return;
-    setBroadcasts((prev) => {
+    queryClient.setQueryData<EmergencyBroadcastRecord[]>(queryKeys.myBroadcasts, (prev = []) => {
       const exists = prev.some((b) => b.id === latestBroadcastUpdate.id);
       if (!exists) return [latestBroadcastUpdate, ...prev];
       return prev.map((b) =>
         b.id === latestBroadcastUpdate.id ? latestBroadcastUpdate : b,
       );
     });
-  }, [latestBroadcastUpdate]);
+  }, [latestBroadcastUpdate, queryClient]);
 
   const hasPendingBroadcast = broadcasts.some((b) => b.status === "PENDING");
   useEffect(() => {
@@ -205,7 +183,7 @@ export default function MyRequestsScreen() {
     setCancellingBroadcastId(id);
     try {
       const cancelled = await cancelEmergencyBroadcast(id);
-      setBroadcasts((prev) =>
+      queryClient.setQueryData<EmergencyBroadcastRecord[]>(queryKeys.myBroadcasts, (prev = []) =>
         prev.map((b) => (b.id === cancelled.id ? cancelled : b)),
       );
     } catch (cancelErr) {
@@ -216,12 +194,10 @@ export default function MyRequestsScreen() {
   };
 
   const refreshRequests = () => {
-    if (loading || refreshing) return;
-    setRefreshing(true);
-    setReloadKey((current) => current + 1);
+    if (isFetching) return;
+    void refetch();
+    void broadcastsQuery.refetch();
   };
-
-  const isFetching = loading || refreshing;
 
   return (
     <ScrollView
@@ -243,7 +219,7 @@ export default function MyRequestsScreen() {
           accessibilityLabel="Refresh my requests"
           className="rounded-xl border border-border bg-white px-4 py-3"
           onPress={refreshRequests}
-          disabled={loading || refreshing}
+          disabled={isFetching}
         >
           <Text className="font-semibold text-primary">
             {refreshing ? "Refreshing..." : "Refresh"}
@@ -253,7 +229,7 @@ export default function MyRequestsScreen() {
 
       {isFetching && requests.length === 0 && broadcasts.length === 0 && (
         <Text className="py-6 text-center text-muted">
-          {hasLoaded ? "Refreshing requests..." : "Loading your requests..."}
+          {isFetched ? "Refreshing requests..." : "Loading your requests..."}
         </Text>
       )}
 

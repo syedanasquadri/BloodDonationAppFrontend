@@ -1,28 +1,27 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  View,
+  ActivityIndicator,
+  ScrollView,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
-  ActivityIndicator,
-  ScrollView,
+  View,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { completeSignup } from "@/api/auth";
-import {
-  getSignupToken,
-  saveAuthTokens,
-  clearSignupToken,
-} from "@/lib/token-storage";
+import { updateMyProfile } from "@/api/users";
+import { BLOOD_GROUPS, type BloodGroup } from "@/constants/bloodGroups";
 import { useAuth } from "@/context/AuthContext";
-import { BLOOD_GROUPS } from "@/constants/bloodGroups";
 import { getCurrentLocationWithAddress } from "@/lib/location";
 
 export default function CompleteProfileScreen() {
   const router = useRouter();
+  const { user, setAuthUser, logout } = useAuth();
 
   const [name, setName] = useState("");
-  const [bloodGroup, setBloodGroup] = useState("");
+  const [phone, setPhone] = useState("");
+  const [bloodGroup, setBloodGroup] = useState<BloodGroup | "">("");
+  const [isAvailable, setIsAvailable] = useState(true);
   const [address, setAddress] = useState("");
   const [city, setCity] = useState("");
   const [state, setState] = useState("");
@@ -32,8 +31,23 @@ export default function CompleteProfileScreen() {
   const [locationStatus, setLocationStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const { login } = useAuth();
+  const initializedFromUserRef = useRef(false);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!user || initializedFromUserRef.current) return;
+
+    initializedFromUserRef.current = true;
+    if (user.name) setName(user.name);
+    if (user.phone) setPhone(user.phone.replace(/^\+91/, ""));
+    if (user.bloodGroup) setBloodGroup(user.bloodGroup);
+    if (typeof user.isAvailable === "boolean") setIsAvailable(user.isAvailable);
+    if (user.address) setAddress(user.address);
+    if (user.city) setCity(user.city);
+    if (user.state) setState(user.state);
+    if (user.latitude !== null) setLatitude(user.latitude);
+    if (user.longitude !== null) setLongitude(user.longitude);
+  }, [user]);
 
   useEffect(() => {
     return () => {
@@ -62,20 +76,17 @@ export default function CompleteProfileScreen() {
       }
       const loc = await getCurrentLocationWithAddress();
       if (!loc) {
-        setTimedLocationStatus("Location permission denied or unavailable.", 4000);
+        setTimedLocationStatus(
+          "Location permission denied or unavailable.",
+          4000,
+        );
         return;
       }
       setLatitude(loc.latitude);
       setLongitude(loc.longitude);
-      if (loc.address) {
-        setAddress(loc.address);
-      }
-      if (loc.city) {
-        setCity(loc.city);
-      }
-      if (loc.state) {
-        setState(loc.state);
-      }
+      if (loc.address) setAddress(loc.address);
+      if (loc.city) setCity(loc.city);
+      if (loc.state) setState(loc.state);
       setTimedLocationStatus("Location captured successfully.");
     } catch {
       setTimedLocationStatus("Unable to determine location.", 4000);
@@ -85,8 +96,16 @@ export default function CompleteProfileScreen() {
   };
 
   const handleSubmit = async () => {
-    if (!name.trim()) {
+    const trimmedName = name.trim();
+    const cleanedPhone = phone.trim();
+
+    if (!trimmedName) {
       setError("Please enter your full name.");
+      return;
+    }
+
+    if (!/^[6-9]\d{9}$/.test(cleanedPhone)) {
+      setError("Enter a valid 10-digit Indian mobile number.");
       return;
     }
 
@@ -99,35 +118,36 @@ export default function CompleteProfileScreen() {
       setLoading(true);
       setError("");
 
-      const signupToken = await getSignupToken();
-
-      if (!signupToken) {
-        setError("Your signup session has expired. Please login again.");
-        return;
-      }
-
-      const result = await completeSignup(signupToken, {
-        name: name.trim(),
+      const updatedProfile = await updateMyProfile({
+        name: trimmedName,
+        phone: cleanedPhone,
         bloodGroup,
-        address: address.trim() || undefined,
-        city: city.trim() || undefined,
-        state: state.trim() || undefined,
-        latitude,
-        longitude,
+        isAvailable,
+        address: address.trim() || null,
+        city: city.trim() || null,
+        state: state.trim() || null,
+        latitude: latitude ?? null,
+        longitude: longitude ?? null,
       });
 
-      await saveAuthTokens(result.accessToken, result.refreshToken);
-      await clearSignupToken();
-      await login();
+      setAuthUser({
+        ...updatedProfile,
+        needsOnboarding: false,
+      });
       router.replace("/home");
     } catch (err: any) {
       setError(
-        err.response?.data?.message ||
-          "Unable to create your account. Please try again.",
+        err?.response?.data?.message ||
+          "Unable to save your profile. Please try again.",
       );
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSignOut = async () => {
+    await logout();
+    router.replace("/(auth)/login");
   };
 
   return (
@@ -143,7 +163,8 @@ export default function CompleteProfileScreen() {
       </Text>
 
       <Text className="mt-2 text-base text-gray-500">
-        Just a few details to get you started.
+        Add your mobile number and blood group so donors and requesters can
+        reach you directly.
       </Text>
 
       <Text className="mb-2 mt-8 font-semibold text-gray-800">Full Name *</Text>
@@ -152,9 +173,32 @@ export default function CompleteProfileScreen() {
         className="rounded-xl border border-gray-300 bg-white px-4 py-4 text-gray-900"
         placeholder="Enter your full name"
         value={name}
-        onChangeText={setName}
+        onChangeText={(value) => {
+          setName(value);
+          setError("");
+        }}
         editable={!loading}
       />
+
+      <Text className="mb-2 mt-6 font-semibold text-gray-800">
+        Mobile Number *
+      </Text>
+
+      <View className="flex-row items-center rounded-xl border border-gray-300 bg-white px-4">
+        <Text className="mr-3 text-base font-semibold text-gray-800">+91</Text>
+        <TextInput
+          className="flex-1 py-4 text-base text-gray-900"
+          placeholder="Enter 10-digit mobile number"
+          keyboardType="phone-pad"
+          maxLength={10}
+          value={phone}
+          onChangeText={(value) => {
+            setPhone(value.replace(/\D/g, ""));
+            setError("");
+          }}
+          editable={!loading}
+        />
+      </View>
 
       <Text className="mb-3 mt-6 font-semibold text-gray-800">
         Blood Group *
@@ -164,7 +208,10 @@ export default function CompleteProfileScreen() {
         {BLOOD_GROUPS.map((group) => (
           <TouchableOpacity
             key={group.value}
-            onPress={() => setBloodGroup(group.value)}
+            onPress={() => {
+              setBloodGroup(group.value);
+              setError("");
+            }}
             disabled={loading}
             className={`w-[21%] items-center rounded-xl border py-4 ${
               bloodGroup === group.value
@@ -183,10 +230,26 @@ export default function CompleteProfileScreen() {
         ))}
       </View>
 
+      <View className="mt-6 flex-row items-center justify-between rounded-xl border border-gray-300 bg-white px-4 py-3.5">
+        <View className="flex-1 pr-4">
+          <Text className="font-semibold text-gray-800">
+            Available to Donate
+          </Text>
+          <Text className="mt-0.5 text-xs text-gray-500">
+            Show my profile to nearby patients looking for blood
+          </Text>
+        </View>
+        <Switch
+          value={isAvailable}
+          onValueChange={setIsAvailable}
+          disabled={loading}
+          trackColor={{ false: "#D1D5DB", true: "#B42335" }}
+          thumbColor="#FFFFFF"
+        />
+      </View>
+
       <View className="mb-2 mt-6 flex-row items-center justify-between">
-        <Text className="font-semibold text-gray-800">
-          Address (Optional)
-        </Text>
+        <Text className="font-semibold text-gray-800">City (Optional)</Text>
         <TouchableOpacity
           onPress={handleUseCurrentLocation}
           disabled={locationLoading || loading}
@@ -213,21 +276,21 @@ export default function CompleteProfileScreen() {
 
       <TextInput
         className="rounded-xl border border-gray-300 bg-white px-4 py-4 text-gray-900"
-        placeholder="Enter your address"
-        value={address}
-        onChangeText={setAddress}
+        placeholder="Enter your city"
+        value={city}
+        onChangeText={setCity}
         editable={!loading}
       />
 
       <Text className="mb-2 mt-5 font-semibold text-gray-800">
-        City (Optional)
+        Address (Optional)
       </Text>
 
       <TextInput
         className="rounded-xl border border-gray-300 bg-white px-4 py-4 text-gray-900"
-        placeholder="Enter your city"
-        value={city}
-        onChangeText={setCity}
+        placeholder="Enter your address"
+        value={address}
+        onChangeText={setAddress}
         editable={!loading}
       />
 
@@ -250,13 +313,25 @@ export default function CompleteProfileScreen() {
       <TouchableOpacity
         onPress={handleSubmit}
         disabled={loading}
-        className="mt-8 items-center rounded-xl bg-[#B42335] py-4"
+        className={`mt-8 items-center rounded-xl bg-[#B42335] py-4 ${
+          loading ? "opacity-70" : ""
+        }`}
       >
         {loading ? (
           <ActivityIndicator color="#FFFFFF" />
         ) : (
-          <Text className="font-bold text-white">Create Account</Text>
+          <Text className="font-bold text-white">Save & Continue</Text>
         )}
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        onPress={() => void handleSignOut()}
+        disabled={loading}
+        className="mt-4 items-center py-2"
+      >
+        <Text className="text-sm font-semibold text-gray-500">
+          Use a different Google account
+        </Text>
       </TouchableOpacity>
     </ScrollView>
   );

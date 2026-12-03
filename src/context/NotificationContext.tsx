@@ -11,8 +11,10 @@ import { Platform } from "react-native";
 import { io, Socket } from "socket.io-client";
 import * as Notifications from "expo-notifications";
 import { useRouter } from "expo-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { API_URL } from "@/api/config";
 import { useAuth } from "@/context/AuthContext";
+import { queryKeys } from "@/lib/query-keys";
 import { getAccessToken } from "@/lib/token-storage";
 import { registerForPushNotificationsAsync } from "@/lib/push-notifications";
 import {
@@ -23,7 +25,8 @@ import {
   deleteNotification as apiDeleteNotification,
   registerPushToken,
   removePushToken,
-  NotificationRecord,
+  type NotificationListResponse,
+  type NotificationRecord,
 } from "@/api/notifications";
 import type { EmergencyBroadcastRecord } from "@/api/donationRequests";
 
@@ -47,11 +50,8 @@ const NotificationContext = createContext<NotificationContextType | undefined>(
 export function NotificationProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useAuth();
   const router = useRouter();
+  const queryClient = useQueryClient();
 
-  const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
-  const [unreadCount, setUnreadCount] = useState<number>(0);
-  const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
   const [latestBroadcastUpdate, setLatestBroadcastUpdate] =
     useState<EmergencyBroadcastRecord | null>(null);
@@ -59,84 +59,183 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const socketRef = useRef<Socket | null>(null);
   const tokenRef = useRef<string | null>(null);
 
-  // Fetch initial notifications and unread count
-  const loadNotifications = useCallback(async () => {
-    try {
-      setIsLoading(true);
-      const [listResult, count] = await Promise.all([
-        getNotifications({ limit: 30 }),
-        getUnreadNotificationCount(),
-      ]);
-      setNotifications(listResult.notifications);
-      setUnreadCount(count);
-    } catch (error) {
-      console.warn("Failed to load notifications:", error);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+  const notificationsQuery = useQuery({
+    queryKey: queryKeys.notifications,
+    queryFn: ({ signal }) => getNotifications({ limit: 30 }, signal),
+    enabled: isAuthenticated,
+  });
+
+  const unreadCountQuery = useQuery({
+    queryKey: queryKeys.unreadCount,
+    queryFn: ({ signal }) => getUnreadNotificationCount(signal),
+    enabled: isAuthenticated,
+  });
+
+  const notifications = isAuthenticated
+    ? (notificationsQuery.data?.notifications ?? [])
+    : [];
+  const unreadCount = isAuthenticated ? (unreadCountQuery.data ?? 0) : 0;
+  const isLoading = isAuthenticated && notificationsQuery.isPending;
+  const isRefreshing =
+    isAuthenticated &&
+    notificationsQuery.isRefetching &&
+    !notificationsQuery.isPending;
 
   const refreshNotifications = useCallback(async () => {
-    try {
-      setIsRefreshing(true);
-      const [listResult, count] = await Promise.all([
-        getNotifications({ limit: 30 }),
-        getUnreadNotificationCount(),
-      ]);
-      setNotifications(listResult.notifications);
-      setUnreadCount(count);
-    } catch (error) {
-      console.warn("Failed to refresh notifications:", error);
-    } finally {
-      setIsRefreshing(false);
-    }
-  }, []);
+    if (!isAuthenticated) return;
+    await Promise.all([
+      notificationsQuery.refetch(),
+      unreadCountQuery.refetch(),
+    ]);
+  }, [isAuthenticated, notificationsQuery, unreadCountQuery]);
 
-  const markAsRead = useCallback(async (id: number) => {
-    try {
-      // Optimistic update
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)),
+  const markAsReadMutation = useMutation({
+    mutationFn: markNotificationAsRead,
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.notifications });
+      await queryClient.cancelQueries({ queryKey: queryKeys.unreadCount });
+
+      const previousList =
+        queryClient.getQueryData<NotificationListResponse>(
+          queryKeys.notifications,
+        );
+      const previousCount = queryClient.getQueryData<number>(
+        queryKeys.unreadCount,
       );
-      setUnreadCount((prev) => Math.max(0, prev - 1));
 
-      await markNotificationAsRead(id);
-    } catch (error) {
+      queryClient.setQueryData<NotificationListResponse>(
+        queryKeys.notifications,
+        (current) =>
+          current
+            ? {
+                ...current,
+                notifications: current.notifications.map((n) =>
+                  n.id === id ? { ...n, isRead: true } : n,
+                ),
+              }
+            : current,
+      );
+      queryClient.setQueryData<number>(queryKeys.unreadCount, (count = 0) =>
+        Math.max(0, count - 1),
+      );
+
+      return { previousList, previousCount };
+    },
+    onError: (error, id, context) => {
       console.warn(`Failed to mark notification ${id} as read:`, error);
-      // Revert if needed by refreshing
-      refreshNotifications();
-    }
-  }, [refreshNotifications]);
+      if (context?.previousList !== undefined) {
+        queryClient.setQueryData(queryKeys.notifications, context.previousList);
+      }
+      if (context?.previousCount !== undefined) {
+        queryClient.setQueryData(queryKeys.unreadCount, context.previousCount);
+      }
+    },
+  });
+
+  const markAllAsReadMutation = useMutation({
+    mutationFn: markAllNotificationsAsRead,
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.notifications });
+      await queryClient.cancelQueries({ queryKey: queryKeys.unreadCount });
+
+      const previousList =
+        queryClient.getQueryData<NotificationListResponse>(
+          queryKeys.notifications,
+        );
+      const previousCount = queryClient.getQueryData<number>(
+        queryKeys.unreadCount,
+      );
+
+      queryClient.setQueryData<NotificationListResponse>(
+        queryKeys.notifications,
+        (current) =>
+          current
+            ? {
+                ...current,
+                notifications: current.notifications.map((n) => ({
+                  ...n,
+                  isRead: true,
+                })),
+              }
+            : current,
+      );
+      queryClient.setQueryData<number>(queryKeys.unreadCount, 0);
+
+      return { previousList, previousCount };
+    },
+    onError: (error, _vars, context) => {
+      console.warn("Failed to mark all as read:", error);
+      if (context?.previousList !== undefined) {
+        queryClient.setQueryData(queryKeys.notifications, context.previousList);
+      }
+      if (context?.previousCount !== undefined) {
+        queryClient.setQueryData(queryKeys.unreadCount, context.previousCount);
+      }
+    },
+  });
+
+  const deleteNotificationMutation = useMutation({
+    mutationFn: apiDeleteNotification,
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.notifications });
+      await queryClient.cancelQueries({ queryKey: queryKeys.unreadCount });
+
+      const previousList =
+        queryClient.getQueryData<NotificationListResponse>(
+          queryKeys.notifications,
+        );
+      const previousCount = queryClient.getQueryData<number>(
+        queryKeys.unreadCount,
+      );
+
+      const target = previousList?.notifications.find((n) => n.id === id);
+      queryClient.setQueryData<NotificationListResponse>(
+        queryKeys.notifications,
+        (current) =>
+          current
+            ? {
+                ...current,
+                notifications: current.notifications.filter((n) => n.id !== id),
+                total: Math.max(0, current.total - 1),
+              }
+            : current,
+      );
+      if (target && !target.isRead) {
+        queryClient.setQueryData<number>(queryKeys.unreadCount, (count = 0) =>
+          Math.max(0, count - 1),
+        );
+      }
+
+      return { previousList, previousCount };
+    },
+    onError: (error, id, context) => {
+      console.warn(`Failed to delete notification ${id}:`, error);
+      if (context?.previousList !== undefined) {
+        queryClient.setQueryData(queryKeys.notifications, context.previousList);
+      }
+      if (context?.previousCount !== undefined) {
+        queryClient.setQueryData(queryKeys.unreadCount, context.previousCount);
+      }
+    },
+  });
+
+  const markAsRead = useCallback(
+    async (id: number) => {
+      await markAsReadMutation.mutateAsync(id).catch(() => {});
+    },
+    [markAsReadMutation],
+  );
 
   const markAllAsRead = useCallback(async () => {
-    try {
-      // Optimistic update
-      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-      setUnreadCount(0);
+    await markAllAsReadMutation.mutateAsync().catch(() => {});
+  }, [markAllAsReadMutation]);
 
-      await markAllNotificationsAsRead();
-    } catch (error) {
-      console.warn("Failed to mark all as read:", error);
-      refreshNotifications();
-    }
-  }, [refreshNotifications]);
-
-  const deleteNotification = useCallback(async (id: number) => {
-    try {
-      setNotifications((prev) => {
-        const target = prev.find((n) => n.id === id);
-        if (target && !target.isRead) {
-          setUnreadCount((count) => Math.max(0, count - 1));
-        }
-        return prev.filter((n) => n.id !== id);
-      });
-
-      await apiDeleteNotification(id);
-    } catch (error) {
-      console.warn(`Failed to delete notification ${id}:`, error);
-      refreshNotifications();
-    }
-  }, [refreshNotifications]);
+  const deleteNotification = useCallback(
+    async (id: number) => {
+      await deleteNotificationMutation.mutateAsync(id).catch(() => {});
+    },
+    [deleteNotificationMutation],
+  );
 
   // Handle deep linking from notification interaction
   const handleNotificationNavigation = useCallback(
@@ -192,14 +291,13 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
     // 3. Foreground notification listener
     const notificationListener =
-      Notifications.addNotificationReceivedListener((notification) => {
-        // Foreground banner is handled by Notifications.setNotificationHandler
-        // Refresh unread count in state
-        getUnreadNotificationCount()
-          .then((count) => {
-            if (isMounted) setUnreadCount(count);
-          })
-          .catch(() => {});
+      Notifications.addNotificationReceivedListener(() => {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.unreadCount,
+        });
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.notifications,
+        });
       });
 
     // 4. Background/app-opened notification response listener
@@ -213,7 +311,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       notificationListener.remove();
       responseListener.remove();
     };
-  }, [isAuthenticated, handleNotificationNavigation]);
+  }, [isAuthenticated, handleNotificationNavigation, queryClient]);
 
   // Socket.IO lifecycle
   useEffect(() => {
@@ -222,13 +320,10 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         socketRef.current.disconnect();
         socketRef.current = null;
       }
-      setNotifications([]);
-      setUnreadCount(0);
       return;
     }
 
     let isMounted = true;
-    loadNotifications();
 
     const setupSocket = async () => {
       const token = await getAccessToken();
@@ -257,18 +352,30 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         (payload: { notification: NotificationRecord; unreadCount: number }) => {
           if (!isMounted) return;
 
-          setNotifications((prev) => {
-            // Avoid duplicate in state
-            if (prev.some((n) => n.id === payload.notification.id)) {
-              return prev;
-            }
-            return [payload.notification, ...prev];
-          });
+          queryClient.setQueryData<NotificationListResponse>(
+            queryKeys.notifications,
+            (current) => {
+              const existing = current?.notifications ?? [];
+              if (existing.some((n) => n.id === payload.notification.id)) {
+                return current;
+              }
+              return {
+                notifications: [payload.notification, ...existing],
+                total: (current?.total ?? existing.length) + 1,
+              };
+            },
+          );
 
           if (typeof payload.unreadCount === "number") {
-            setUnreadCount(payload.unreadCount);
+            queryClient.setQueryData<number>(
+              queryKeys.unreadCount,
+              payload.unreadCount,
+            );
           } else {
-            setUnreadCount((c) => c + 1);
+            queryClient.setQueryData<number>(
+              queryKeys.unreadCount,
+              (c = 0) => c + 1,
+            );
           }
         },
       );
@@ -278,7 +385,10 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         "notification:unread_count",
         (payload: { unreadCount: number }) => {
           if (isMounted && typeof payload.unreadCount === "number") {
-            setUnreadCount(payload.unreadCount);
+            queryClient.setQueryData<number>(
+              queryKeys.unreadCount,
+              payload.unreadCount,
+            );
           }
         },
       );
@@ -318,14 +428,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       socketRef.current = socket;
     };
 
-    const initialize = async () => {
-      await loadNotifications();
-      if (isMounted) {
-        await setupSocket();
-      }
-    };
-
-    initialize();
+    void setupSocket();
 
     return () => {
       isMounted = false;
@@ -334,7 +437,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         socketRef.current = null;
       }
     };
-  }, [isAuthenticated, loadNotifications]);
+  }, [isAuthenticated, queryClient]);
 
   return (
     <NotificationContext.Provider

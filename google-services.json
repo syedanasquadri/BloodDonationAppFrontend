@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "982463033184",
+    "project_id": "dua-digital-unity-for-all",
+    "storage_bucket": "dua-digital-unity-for-all.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:982463033184:android:dd30416c44da89cfc3f805",
+        "android_client_info": {
+          "package_name": "com.syedanasquadri.bloodsample"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "982463033184-ocbln85ckl4n6r1hgpa080m57cjmdkib.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.syedanasquadri.bloodsample",
+            "certificate_hash": "1287b426a42ed473f8cbeebe7d29973c5f4a9338"
+          }
+        },
+        {
+          "client_id": "982463033184-p932ocjerah9o28mqc71svr06itlvfgc.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.syedanasquadri.bloodsample",
+            "certificate_hash": "5e8f16062ea3cd2c4a0d547876baa6f38cabf625"
+          }
+        },
+        {
+          "client_id": "982463033184-3a50uoa7okhpjfflgu72v192jmtp57u1.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB1iW9XsxfKu-tD7tUenl4JhDf4nzO_XRw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "982463033184-3a50uoa7okhpjfflgu72v192jmtp57u1.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
