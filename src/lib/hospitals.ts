@@ -10,22 +10,32 @@ export type HospitalResult = {
 
 export const SEARCH_RADIUS_M = 10000;
 const CACHE_TTL_MS = 5 * 60 * 1000;
-const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
+const TIMEOUT_MS = 12000;
+const PHOTON_URL = "https://photon.komoot.io/api/";
 
-type OverpassElement = {
-  type: "node" | "way" | "relation";
-  id: number;
-  lat?: number;
-  lon?: number;
-  center?: {
-    lat: number;
-    lon: number;
-  };
-  tags?: Record<string, string>;
+type PhotonProperties = {
+  osm_type?: string;
+  osm_id?: number;
+  name?: string;
+  housenumber?: string;
+  street?: string;
+  locality?: string;
+  district?: string;
+  city?: string;
+  county?: string;
+  state?: string;
+  postcode?: string;
 };
 
-type OverpassResponse = {
-  elements?: OverpassElement[];
+type PhotonFeature = {
+  geometry?: {
+    coordinates?: number[];
+  };
+  properties?: PhotonProperties;
+};
+
+type PhotonResponse = {
+  features?: PhotonFeature[];
 };
 
 const searchCache = new Map<
@@ -60,20 +70,14 @@ export function haversineKm(
   return R * c;
 }
 
-function escapeOverpassRegex(input: string): string {
-  return input
-    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    .replace(/"/g, '\\"');
-}
-
-function buildAddress(tags: Record<string, string>): string {
+function buildAddress(props: PhotonProperties): string {
   const parts = [
-    tags["addr:housenumber"],
-    tags["addr:street"],
-    tags["addr:suburb"],
-    tags["addr:city"] || tags["addr:district"],
-    tags["addr:state"],
-    tags["addr:postcode"],
+    props.housenumber,
+    props.street,
+    props.locality || props.district,
+    props.city,
+    props.state,
+    props.postcode,
   ]
     .map((part) => (typeof part === "string" ? part.trim() : ""))
     .filter(Boolean);
@@ -111,44 +115,77 @@ export async function searchNearbyHospitals(
     searchCache.delete(cacheKey);
   }
 
-  const nameFilter =
-    trimmedQuery.length > 0
-      ? `["name"~"${escapeOverpassRegex(trimmedQuery)}",i]`
-      : "";
+  const url = `${PHOTON_URL}?q=${encodeURIComponent(trimmedQuery)}&lat=${lat}&lon=${lon}&osm_tag=amenity:hospital&limit=15`;
 
-  const overpassQuery = [
-    "[out:json][timeout:15];",
-    "(",
-    `  nwr["amenity"~"^(hospital|clinic|blood_bank)$"]${nameFilter}(around:${SEARCH_RADIUS_M},${lat},${lon});`,
-    `  nwr["healthcare"~"^(hospital|blood_donation)$"]${nameFilter}(around:${SEARCH_RADIUS_M},${lat},${lon});`,
-    ");",
-    "out center tags 25;",
-  ].join("\n");
+  const requestController = new AbortController();
+  let timedOut = false;
 
-  const response = await fetch(OVERPASS_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: `data=${encodeURIComponent(overpassQuery)}`,
-    signal,
-  });
+  const onCallerAbort = () => {
+    requestController.abort();
+  };
+  signal?.addEventListener("abort", onCallerAbort, { once: true });
 
-  if (!response.ok) {
-    throw new Error(`Overpass API request failed with status ${response.status}`);
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    requestController.abort();
+  }, TIMEOUT_MS);
+
+  let data: PhotonResponse;
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "BloodConnect/1.0 (youractualemail@gmail.com)",
+      },
+      signal: requestController.signal,
+    });
+
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!response.ok || !contentType.toLowerCase().includes("json")) {
+      const rawBody = await response.text().catch(() => "");
+      console.warn(
+        `[hospitals] Photon request failed: status=${response.status}, body=${rawBody.slice(0, 200)}`,
+      );
+      throw new Error(
+        `Photon API request failed with status ${response.status}`,
+      );
+    }
+
+    data = (await response.json()) as PhotonResponse;
+  } catch (err: unknown) {
+    if (signal?.aborted) {
+      if (err instanceof Error && err.name === "AbortError") {
+        throw err;
+      }
+      throw createAbortError();
+    }
+
+    if (timedOut) {
+      const timeoutError = new Error(
+        `Photon API request timed out after ${TIMEOUT_MS}ms`,
+      );
+      console.warn(`[hospitals] ${timeoutError.message}`);
+      throw timeoutError;
+    }
+
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+    signal?.removeEventListener("abort", onCallerAbort);
   }
 
-  const data = (await response.json()) as OverpassResponse;
-  const elements = Array.isArray(data.elements) ? data.elements : [];
-
+  const features = Array.isArray(data.features) ? data.features : [];
   const deduped = new Map<string, HospitalResult>();
 
-  for (const el of elements) {
-    const name = el.tags?.name?.trim();
+  for (const feature of features) {
+    const props = feature.properties;
+    const name = props?.name?.trim();
     if (!name) continue;
 
-    const elLat = el.type === "node" ? el.lat : el.center?.lat;
-    const elLon = el.type === "node" ? el.lon : el.center?.lon;
+    const coords = feature.geometry?.coordinates;
+    const elLon = coords?.[0];
+    const elLat = coords?.[1];
 
     if (
       typeof elLat !== "number" ||
@@ -164,23 +201,26 @@ export async function searchNearbyHospitals(
       continue;
     }
 
-    const id = `${el.type}/${el.id}`;
+    const id =
+      props?.osm_type && props?.osm_id !== undefined
+        ? `${props.osm_type}/${props.osm_id}`
+        : `${elLat.toFixed(6)},${elLon.toFixed(6)}:${name}`;
+
     if (deduped.has(id)) {
       continue;
     }
 
-    const tags = el.tags ?? {};
     const city = (
-      tags["addr:city"] ||
-      tags["addr:suburb"] ||
-      tags["addr:district"] ||
+      props?.city ||
+      props?.district ||
+      props?.county ||
       ""
     ).trim();
 
     deduped.set(id, {
       id,
       name,
-      address: buildAddress(tags),
+      address: buildAddress(props ?? {}),
       city,
       lat: elLat,
       lon: elLon,
