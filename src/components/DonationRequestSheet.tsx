@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -6,7 +6,6 @@ import {
   Pressable,
   ScrollView,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -16,12 +15,15 @@ import {
   setPendingDonationRequestDetails,
   type UrgencyLevel,
 } from "@/api/donationRequests";
+import HospitalAutocomplete from "@/components/HospitalAutocomplete";
+import { getCurrentLocationWithAddress } from "@/lib/location";
 
 type Props = {
   donor: DonorSearchResult | null;
   visible: boolean;
   sending: boolean;
   error: string | null;
+  userCoords?: { lat: number; lon: number } | null;
   onClose: () => void;
   onConfirm: (details?: {
     hospitalName?: string;
@@ -65,6 +67,7 @@ export default function DonationRequestSheet({
   visible,
   sending,
   error,
+  userCoords,
   onClose,
   onConfirm,
 }: Props) {
@@ -72,6 +75,38 @@ export default function DonationRequestSheet({
   const [urgency, setUrgency] = useState<UrgencyLevel>("WITHIN_24H");
   const [hospitalName, setHospitalName] = useState("");
   const [hospitalCity, setHospitalCity] = useState("");
+  const [fallbackCoords, setFallbackCoords] = useState<{
+    lat: number;
+    lon: number;
+  } | null>(null);
+  const locationRequestedRef = useRef(false);
+
+  useEffect(() => {
+    if (!visible || userCoords !== undefined || locationRequestedRef.current) {
+      return;
+    }
+
+    locationRequestedRef.current = true;
+    let active = true;
+
+    getCurrentLocationWithAddress()
+      .then((loc) => {
+        if (!active) return;
+        setFallbackCoords(
+          loc ? { lat: loc.latitude, lon: loc.longitude } : null,
+        );
+      })
+      .catch(() => {
+        if (active) setFallbackCoords(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [visible, userCoords]);
+
+  const effectiveCoords =
+    userCoords !== undefined ? userCoords : fallbackCoords;
 
   useEffect(() => {
     if (!visible) {
@@ -222,31 +257,14 @@ export default function DonationRequestSheet({
               })}
             </View>
 
-            {/* Hospital / Clinic Name */}
-            <Text className="mb-1.5 text-sm font-semibold text-text">
-              Hospital / Clinic Name (Optional)
-            </Text>
-            <TextInput
-              className="mb-3 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text"
-              placeholder="e.g., Apollo Hospital"
-              placeholderTextColor="#9CA3AF"
-              value={hospitalName}
-              onChangeText={setHospitalName}
-              maxLength={120}
-              editable={!sending}
-            />
-
-            {/* Area / City */}
-            <Text className="mb-1.5 text-sm font-semibold text-text">
-              Area / City (Optional)
-            </Text>
-            <TextInput
-              className="mb-4 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text"
-              placeholder="e.g., Indiranagar, Bengaluru"
-              placeholderTextColor="#9CA3AF"
-              value={hospitalCity}
-              onChangeText={setHospitalCity}
-              maxLength={100}
+            <HospitalAutocomplete
+              coords={effectiveCoords}
+              name={hospitalName}
+              city={hospitalCity}
+              onChange={({ name, city }) => {
+                setHospitalName(name);
+                setHospitalCity(city);
+              }}
               editable={!sending}
             />
 
