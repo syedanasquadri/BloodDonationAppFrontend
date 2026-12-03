@@ -8,7 +8,7 @@ export type HospitalResult = {
   distanceKm: number;
 };
 
-export const SEARCH_RADIUS_M = 10000;
+export const SEARCH_RADIUS_M = 50000;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const TIMEOUT_MS = 12000;
 const PHOTON_URL = "https://photon.komoot.io/api/";
@@ -115,7 +115,18 @@ export async function searchNearbyHospitals(
     searchCache.delete(cacheKey);
   }
 
-  const url = `${PHOTON_URL}?q=${encodeURIComponent(trimmedQuery)}&lat=${lat}&lon=${lon}&osm_tag=amenity:hospital&limit=15`;
+  const radiusKm = SEARCH_RADIUS_M / 1000;
+  const deltaLat = radiusKm / 111.32;
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  const deltaLon = cosLat > 1e-6 ? radiusKm / (111.32 * cosLat) : 180;
+  const clamp = (value: number, min: number, max: number) =>
+    Math.min(Math.max(value, min), max);
+  const minLon = clamp(lon - deltaLon, -180, 180);
+  const minLat = clamp(lat - deltaLat, -90, 90);
+  const maxLon = clamp(lon + deltaLon, -180, 180);
+  const maxLat = clamp(lat + deltaLat, -90, 90);
+
+  const url = `${PHOTON_URL}?q=${encodeURIComponent(trimmedQuery)}&lat=${lat}&lon=${lon}&bbox=${minLon.toFixed(6)},${minLat.toFixed(6)},${maxLon.toFixed(6)},${maxLat.toFixed(6)}&osm_tag=amenity:hospital&limit=20`;
 
   const requestController = new AbortController();
   let timedOut = false;
