@@ -8,6 +8,10 @@ export interface HospitalAutocompleteProps {
   name: string;
   city: string;
   onChange: (v: { name: string; city: string }) => void;
+  nameError?: string | null;
+  cityError?: string | null;
+  onBlurName?: () => void;
+  onBlurCity?: () => void;
   editable?: boolean;
 }
 
@@ -16,6 +20,10 @@ export default function HospitalAutocomplete({
   name,
   city,
   onChange,
+  nameError,
+  cityError,
+  onBlurName,
+  onBlurCity,
   editable = true,
 }: HospitalAutocompleteProps) {
   const debouncedName = useDebounce(name, 400);
@@ -131,17 +139,24 @@ export default function HospitalAutocomplete({
   return (
     <View>
       <Text className="mb-1.5 text-sm font-semibold text-text">
-        Hospital / Clinic Name (Optional)
+        Hospital / Clinic Name <Text className="text-primary">*</Text>
       </Text>
       <TextInput
-        className="mb-3 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text"
+        className={`rounded-xl border bg-white px-4 py-3 text-sm text-text ${
+          nameError ? "mb-1 border-error" : "mb-3 border-border"
+        }`}
         placeholder="e.g., Apollo Hospital"
         placeholderTextColor="#9CA3AF"
         value={name}
         onChangeText={handleNameChange}
+        onBlur={onBlurName}
         maxLength={120}
         editable={editable}
       />
+
+      {nameError ? (
+        <Text className="mb-3 text-xs font-medium text-error">{nameError}</Text>
+      ) : null}
 
       {coords === null && (
         <Text className="-mt-1.5 mb-3 text-xs text-muted">
@@ -207,17 +222,24 @@ export default function HospitalAutocomplete({
       )}
 
       <Text className="mb-1.5 text-sm font-semibold text-text">
-        Area / City (Optional)
+        Area / City <Text className="text-primary">*</Text>
       </Text>
       <TextInput
-        className="mb-4 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text"
+        className={`rounded-xl border bg-white px-4 py-3 text-sm text-text ${
+          cityError ? "mb-1 border-error" : "mb-4 border-border"
+        }`}
         placeholder="e.g., Indiranagar, Bengaluru"
         placeholderTextColor="#9CA3AF"
         value={city}
         onChangeText={(text) => onChange({ name, city: text })}
+        onBlur={onBlurCity}
         maxLength={100}
         editable={editable}
       />
+
+      {cityError ? (
+        <Text className="mb-4 text-xs font-medium text-error">{cityError}</Text>
+      ) : null}
     </View>
   );
 }

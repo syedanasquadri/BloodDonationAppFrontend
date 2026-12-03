@@ -75,6 +75,9 @@ export default function DonationRequestSheet({
   const [urgency, setUrgency] = useState<UrgencyLevel>("WITHIN_24H");
   const [hospitalName, setHospitalName] = useState("");
   const [hospitalCity, setHospitalCity] = useState("");
+  const [nameTouched, setNameTouched] = useState(false);
+  const [cityTouched, setCityTouched] = useState(false);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const [fallbackCoords, setFallbackCoords] = useState<{
     lat: number;
     lon: number;
@@ -113,6 +116,9 @@ export default function DonationRequestSheet({
       setUrgency("WITHIN_24H");
       setHospitalName("");
       setHospitalCity("");
+      setNameTouched(false);
+      setCityTouched(false);
+      setSubmitAttempted(false);
       setPendingDonationRequestDetails(null);
     }
   }, [visible]);
@@ -129,20 +135,38 @@ export default function DonationRequestSheet({
       : null;
   const locationDetails = [location, distanceText].filter(Boolean).join(" · ");
 
+  const trimmedHospital = hospitalName.trim();
+  const trimmedCity = hospitalCity.trim();
+  const isFormValid = trimmedHospital.length > 0 && trimmedCity.length > 0;
+  const nameErrorMessage =
+    (nameTouched || submitAttempted) && trimmedHospital.length === 0
+      ? "Hospital name is required"
+      : null;
+  const cityErrorMessage =
+    (cityTouched || submitAttempted) && trimmedCity.length === 0
+      ? "Area / City is required"
+      : null;
+
   const dismiss = () => {
     if (!sending) {
       setPendingDonationRequestDetails(null);
       setUrgency("WITHIN_24H");
       setHospitalName("");
       setHospitalCity("");
+      setNameTouched(false);
+      setCityTouched(false);
+      setSubmitAttempted(false);
       onClose();
     }
   };
 
   const handleConfirm = () => {
     if (sending || !donor) return;
-    const trimmedHospital = hospitalName.trim() || undefined;
-    const trimmedCity = hospitalCity.trim() || undefined;
+
+    if (!isFormValid) {
+      setSubmitAttempted(true);
+      return;
+    }
 
     setPendingDonationRequestDetails({
       hospitalName: trimmedHospital,
@@ -262,9 +286,19 @@ export default function DonationRequestSheet({
               name={hospitalName}
               city={hospitalCity}
               onChange={({ name, city }) => {
+                if (name !== hospitalName) {
+                  setNameTouched(true);
+                }
+                if (city !== hospitalCity) {
+                  setCityTouched(true);
+                }
                 setHospitalName(name);
                 setHospitalCity(city);
               }}
+              nameError={nameErrorMessage}
+              cityError={cityErrorMessage}
+              onBlurName={() => setNameTouched(true)}
+              onBlurCity={() => setCityTouched(true)}
               editable={!sending}
             />
 
@@ -276,9 +310,15 @@ export default function DonationRequestSheet({
 
             <Pressable
               accessibilityRole="button"
-              className={`mb-3 h-[52px] items-center justify-center rounded-xl ${sending ? "bg-muted" : "bg-primary"}`}
+              className={`mb-3 h-[52px] items-center justify-center rounded-xl ${
+                sending
+                  ? "bg-muted"
+                  : !isFormValid
+                    ? "bg-primary opacity-50"
+                    : "bg-primary"
+              }`}
               onPress={handleConfirm}
-              disabled={sending || !donor}
+              disabled={sending || !donor || !isFormValid}
             >
               <Text className="font-bold text-white">
                 {sending ? "Sending Request..." : "Confirm & Send Request"}
