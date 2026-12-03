@@ -136,7 +136,7 @@ export async function searchNearbyHospitals(
       method: "GET",
       headers: {
         Accept: "application/json",
-        "User-Agent": "BloodConnect/1.0 (youractualemail@gmail.com)",
+        "User-Agent": "BloodConnect/1.0 (abbusufiyan753@gmail.com)",
       },
       signal: requestController.signal,
     });
