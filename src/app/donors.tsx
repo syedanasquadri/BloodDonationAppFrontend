@@ -1,7 +1,8 @@
-import axios from "axios";
+import { isAxiosError } from "axios";
 import { useEffect, useRef, useState } from "react";
 import { View, Text, Pressable, ScrollView } from "react-native";
 import { useLocalSearchParams } from "expo-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getDonors } from "@/api/donors";
 import DonorCard from "@/components/DonorCard";
 import DonationRequestSheet from "@/components/DonationRequestSheet";
@@ -16,12 +17,13 @@ import {
 import type { BloodGroup } from "@/constants/bloodGroups";
 import { useAuth } from "@/context/AuthContext";
 import { getCurrentLocationWithAddress } from "@/lib/location";
+import { queryKeys } from "@/lib/query-keys";
 
 const isBloodGroup = (value: string | undefined): value is BloodGroup =>
   BLOOD_GROUPS.some((group) => group.value === value);
 
 const getErrorMessage = (error: unknown): string => {
-  if (axios.isAxiosError(error)) {
+  if (isAxiosError(error)) {
     const responseMessage = error.response?.data?.message;
     if (typeof responseMessage === "string") return responseMessage;
     if (!error.response) return "Check your connection and try again.";
@@ -31,7 +33,7 @@ const getErrorMessage = (error: unknown): string => {
 };
 
 const getRequestErrorMessage = (error: unknown): string => {
-  if (axios.isAxiosError(error)) {
+  if (isAxiosError(error)) {
     const responseMessage = error.response?.data?.message;
     if (typeof responseMessage === "string") return responseMessage;
     if (!error.response) return "Check your connection and try again.";
@@ -41,6 +43,7 @@ const getRequestErrorMessage = (error: unknown): string => {
 };
 
 export default function Donors() {
+  const queryClient = useQueryClient();
   const { bloodGroup: bloodGroupParam } = useLocalSearchParams<{
     bloodGroup?: string | string[];
   }>();
@@ -50,41 +53,28 @@ export default function Donors() {
   const validBloodGroup = isBloodGroup(bloodGroup) ? bloodGroup : undefined;
 
   const { user } = useAuth();
+  const userCoordsFallbackRef = useRef<{ lat?: number; lng?: number }>({});
+  useEffect(() => {
+    userCoordsFallbackRef.current =
+      user?.latitude != null && user?.longitude != null
+        ? { lat: user.latitude, lng: user.longitude }
+        : {};
+  }, [user]);
   const [userCoords, setUserCoords] = useState<{
     lat?: number;
     lng?: number;
   } | null>(null);
 
-  const [donors, setDonors] = useState<DonorSearchResult[]>([]);
-  const [resultsBloodGroup, setResultsBloodGroup] = useState<BloodGroup>();
   const [selectedDonor, setSelectedDonor] = useState<DonorSearchResult | null>(
     null,
   );
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<{
-    bloodGroup: BloodGroup | undefined;
-    message: string;
-  } | null>(null);
-  const [retry, setRetry] = useState(0);
-  const [requestStatus, setRequestStatus] = useState<
-    "idle" | "sending" | "error"
-  >("idle");
   const [requestError, setRequestError] = useState<string | null>(null);
   const [requestedDonorIds, setRequestedDonorIds] = useState<Set<number>>(
     () => new Set(),
   );
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const requestInFlight = useRef(false);
-  const mounted = useRef(false);
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
-  // Silently resolve user GPS coordinates on mount (falling back to AuthContext saved coordinates)
+  // Silently resolve user GPS coordinates once on mount (falling back to AuthContext saved coordinates)
   useEffect(() => {
     let active = true;
 
@@ -101,11 +91,7 @@ export default function Donors() {
       }
 
       if (!active) return;
-      if (user?.latitude != null && user?.longitude != null) {
-        setUserCoords({ lat: user.latitude, lng: user.longitude });
-      } else {
-        setUserCoords({});
-      }
+      setUserCoords(userCoordsFallbackRef.current);
     };
 
     void resolveCoordinates();
@@ -113,107 +99,64 @@ export default function Donors() {
     return () => {
       active = false;
     };
-  }, [user]);
+  }, []);
 
-  useEffect(() => {
-    if (userCoords === null) return;
+  const donorFilters = {
+    bloodGroup: validBloodGroup ?? ("O_POSITIVE" as BloodGroup),
+    lat: userCoords?.lat,
+    lng: userCoords?.lng,
+  };
 
-    const controller = new AbortController();
-    let active = true;
+  const donorsQuery = useQuery({
+    queryKey: queryKeys.donors(donorFilters),
+    queryFn: ({ signal }) => getDonors(donorFilters, signal),
+    enabled: Boolean(validBloodGroup && userCoords !== null),
+  });
 
-    const fetchDonors = async () => {
-      setDonors([]);
-      setResultsBloodGroup(undefined);
+  const sendRequestMutation = useMutation({
+    mutationFn: createDonationRequest,
+    onSuccess: (_data, variables) => {
+      const donorName = selectedDonor?.name ?? "donor";
+      setRequestedDonorIds((previous) =>
+        new Set(previous).add(variables.donorId),
+      );
       setSelectedDonor(null);
-      setError(null);
-      setRequestStatus("idle");
       setRequestError(null);
+      setSuccessMessage(`Request sent successfully to ${donorName}.`);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sentRequests });
+    },
+    onError: (requestFailure) => {
+      setRequestError(getRequestErrorMessage(requestFailure));
+    },
+  });
 
-      if (!validBloodGroup) {
-        setLoading(false);
-        setError({
-          bloodGroup: undefined,
-          message: "Choose a valid blood group to search for donors.",
-        });
-        return;
-      }
-
-      setLoading(true);
-      try {
-        const data = await getDonors(
-          {
-            bloodGroup: validBloodGroup,
-            lat: userCoords.lat,
-            lng: userCoords.lng,
-          },
-          controller.signal,
-        );
-
-        if (!active) return;
-        setDonors(data);
-        setResultsBloodGroup(validBloodGroup);
-      } catch (err) {
-        if (active && !controller.signal.aborted) {
-          setError({
-            bloodGroup: validBloodGroup,
-            message: getErrorMessage(err),
-          });
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
-    void fetchDonors();
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [validBloodGroup, retry, userCoords]);
-
-  const visibleDonors =
-    validBloodGroup && resultsBloodGroup === validBloodGroup ? donors : [];
-  const visibleError =
-    error && error.bloodGroup === validBloodGroup ? error.message : null;
-  const isLoading =
-    loading ||
-    (validBloodGroup !== undefined &&
-      resultsBloodGroup !== validBloodGroup &&
-      visibleError === null);
-  const visibleSelectedDonor =
-    validBloodGroup && resultsBloodGroup === validBloodGroup
-      ? selectedDonor
+  const visibleDonors = validBloodGroup ? (donorsQuery.data ?? []) : [];
+  const visibleError = !validBloodGroup
+    ? "Choose a valid blood group to search for donors."
+    : donorsQuery.error
+      ? getErrorMessage(donorsQuery.error)
       : null;
+  const isLoading =
+    Boolean(validBloodGroup) &&
+    (userCoords === null || donorsQuery.isPending);
+  const visibleSelectedDonor = validBloodGroup ? selectedDonor : null;
 
   const handleSendRequest = async () => {
-    if (!visibleSelectedDonor || !validBloodGroup || requestInFlight.current)
+    if (
+      !visibleSelectedDonor ||
+      !validBloodGroup ||
+      sendRequestMutation.isPending
+    )
       return;
     if (requestedDonorIds.has(visibleSelectedDonor.id)) return;
 
-    requestInFlight.current = true;
-    setRequestStatus("sending");
     setRequestError(null);
-    try {
-      await createDonationRequest({
+    await sendRequestMutation
+      .mutateAsync({
         donorId: visibleSelectedDonor.id,
         bloodGroup: validBloodGroup,
-      });
-
-      if (!mounted.current) return;
-      const donorId = visibleSelectedDonor.id;
-      const donorName = visibleSelectedDonor.name;
-      setRequestedDonorIds((previous) => new Set(previous).add(donorId));
-      setSelectedDonor(null);
-      setRequestStatus("idle");
-      setSuccessMessage(`Request sent successfully to ${donorName}.`);
-    } catch (requestFailure) {
-      if (mounted.current) {
-        setRequestError(getRequestErrorMessage(requestFailure));
-        setRequestStatus("error");
-      }
-    } finally {
-      requestInFlight.current = false;
-    }
+      })
+      .catch(() => {});
   };
 
   const bloodGroupLabel = validBloodGroup
@@ -243,7 +186,7 @@ export default function Donors() {
             <Text className="mb-3 text-error">{visibleError}</Text>
             <Pressable
               className="rounded-xl bg-primary px-6 py-3"
-              onPress={() => setRetry((prev) => prev + 1)}
+              onPress={() => void donorsQuery.refetch()}
             >
               <Text className="font-bold text-white">Retry</Text>
             </Pressable>
@@ -267,12 +210,14 @@ export default function Donors() {
             distanceKm={donor.distanceKm}
             matchType={donor.matchType}
             requested={requestedDonorIds.has(donor.id)}
-            disabled={requestStatus === "sending"}
+            disabled={sendRequestMutation.isPending}
             onRequest={() => {
-              if (requestedDonorIds.has(donor.id) || requestInFlight.current)
+              if (
+                requestedDonorIds.has(donor.id) ||
+                sendRequestMutation.isPending
+              )
                 return;
               setSelectedDonor(donor);
-              setRequestStatus("idle");
               setRequestError(null);
             }}
           />
@@ -282,12 +227,11 @@ export default function Donors() {
       <DonationRequestSheet
         donor={visibleSelectedDonor}
         visible={visibleSelectedDonor !== null}
-        sending={requestStatus === "sending"}
+        sending={sendRequestMutation.isPending}
         error={requestError}
         onClose={() => {
-          if (requestInFlight.current) return;
+          if (sendRequestMutation.isPending) return;
           setSelectedDonor(null);
-          setRequestStatus("idle");
           setRequestError(null);
         }}
         onConfirm={handleSendRequest}

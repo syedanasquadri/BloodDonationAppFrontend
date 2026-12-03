@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -9,64 +9,72 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getNotificationPreferences,
   updateNotificationPreferences,
   type NotificationPreferences,
 } from "@/api/notifications";
+import { queryKeys } from "@/lib/query-keys";
+
+const DEFAULT_PREFERENCES: NotificationPreferences = {
+  bloodRequests: true,
+  statusUpdates: true,
+  announcements: true,
+};
 
 export default function NotificationPreferencesScreen() {
   const router = useRouter();
-
-  const [preferences, setPreferences] = useState<NotificationPreferences>({
-    bloodRequests: true,
-    statusUpdates: true,
-    announcements: true,
-  });
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
+  const queryClient = useQueryClient();
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    getNotificationPreferences()
-      .then((data) => {
-        if (active) {
-          setPreferences(data);
-          setIsLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (active) {
-          console.warn("Failed to load preferences:", err);
-          setIsLoading(false);
-        }
+  const preferencesQuery = useQuery({
+    queryKey: queryKeys.notificationPreferences,
+    queryFn: ({ signal }) => getNotificationPreferences(signal),
+  });
+
+  const updatePreferencesMutation = useMutation({
+    mutationFn: updateNotificationPreferences,
+    onMutate: async (patch) => {
+      setErrorMessage(null);
+      await queryClient.cancelQueries({
+        queryKey: queryKeys.notificationPreferences,
       });
+      const previous = queryClient.getQueryData<NotificationPreferences>(
+        queryKeys.notificationPreferences,
+      );
+      queryClient.setQueryData<NotificationPreferences>(
+        queryKeys.notificationPreferences,
+        (current) => ({
+          ...(current ?? DEFAULT_PREFERENCES),
+          ...patch,
+        }),
+      );
+      return { previous };
+    },
+    onError: (err, _patch, context) => {
+      console.warn("Failed to update preferences:", err);
+      if (context?.previous) {
+        queryClient.setQueryData(
+          queryKeys.notificationPreferences,
+          context.previous,
+        );
+      }
+      setErrorMessage("Could not save your preferences. Please try again.");
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(queryKeys.notificationPreferences, updated);
+    },
+  });
 
-    return () => {
-      active = false;
-    };
-  }, []);
+  const preferences = preferencesQuery.data ?? DEFAULT_PREFERENCES;
+  const isLoading = preferencesQuery.isPending;
 
-  const handleToggle = async (
+  const handleToggle = (
     key: keyof NotificationPreferences,
     value: boolean,
   ) => {
-    const previous = { ...preferences };
-    const updated = { ...preferences, [key]: value };
-    setPreferences(updated);
-    setIsSaving(true);
-    setErrorMessage(null);
-
-    try {
-      await updateNotificationPreferences({ [key]: value });
-    } catch (err) {
-      console.warn("Failed to update preferences:", err);
-      setPreferences(previous);
-      setErrorMessage("Could not save your preferences. Please try again.");
-    } finally {
-      setIsSaving(false);
-    }
+    updatePreferencesMutation.mutate({ [key]: value });
   };
 
   return (

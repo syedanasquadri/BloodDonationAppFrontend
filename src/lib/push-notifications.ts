@@ -54,7 +54,7 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
           importance: Notifications.AndroidImportance.MAX,
           vibrationPattern: [0, 250, 250, 250],
           lightColor: "#B42335",
-          sound: "default",
+          // Omit `sound` to use Settings.System.DEFAULT_NOTIFICATION_URI; passing "default" looks up R.raw.default and logs a native JSLogger error.
           enableVibrate: true,
         });
       } catch (channelError) {
