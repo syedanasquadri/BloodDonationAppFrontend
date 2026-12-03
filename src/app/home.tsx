@@ -29,7 +29,7 @@ function ActionCard({ icon, title, description, onPress }: ActionCardProps) {
   );
 }
 
-const getInitials = (name?: string) =>
+const getInitials = (name?: string | null) =>
   name
     ?.trim()
     .split(/\s+/)
@@ -59,7 +59,7 @@ export default function HomeScreen() {
     };
   }, []);
 
-  const firstName = profile?.name.trim().split(/\s+/)[0];
+  const firstName = profile?.name?.trim().split(/\s+/)[0];
 
   return (
     <SafeAreaView className="flex-1 bg-[#FAF8F5]" edges={["top", "bottom"]}>

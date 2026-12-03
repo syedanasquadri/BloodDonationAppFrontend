@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Pressable,
   ScrollView,
+  Switch,
   Text,
   TextInput,
   View,
@@ -43,9 +44,9 @@ const getSaveErrorMessage = (error: unknown): string => {
   return "Unable to save your profile. Please try again.";
 };
 
-const getInitials = (name: string) =>
+const getInitials = (name?: string | null) =>
   name
-    .trim()
+    ?.trim()
     .split(/\s+/)
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase())
@@ -152,8 +153,10 @@ export default function ProfileScreen() {
       clearTimeout(statusTimerRef.current);
     }
     setDraft({
-      name: profile.name,
-      bloodGroup: profile.bloodGroup,
+      name: profile.name ?? "",
+      phone: profile.phone?.replace(/^\+91/, "") ?? "",
+      bloodGroup: profile.bloodGroup ?? undefined,
+      isAvailable: profile.isAvailable,
       address: profile.address,
       city: profile.city,
       state: profile.state,
@@ -208,6 +211,11 @@ export default function ProfileScreen() {
       setSaveError("Name is required.");
       return;
     }
+    const cleanedPhone = draft.phone?.trim() ?? "";
+    if (!/^[6-9]\d{9}$/.test(cleanedPhone)) {
+      setSaveError("Enter a valid 10-digit Indian mobile number.");
+      return;
+    }
     if (!draft.bloodGroup) {
       setSaveError("Select your blood group.");
       return;
@@ -218,7 +226,9 @@ export default function ProfileScreen() {
     try {
       const updated = await updateUserProfile(profile.id, {
         name: draft.name.trim(),
+        phone: cleanedPhone,
         bloodGroup: draft.bloodGroup,
+        isAvailable: draft.isAvailable ?? profile.isAvailable,
         address: draft.address?.trim() || null,
         city: draft.city?.trim() || null,
         state: draft.state?.trim() || null,
@@ -293,18 +303,24 @@ export default function ProfileScreen() {
                 </Text>
               </View>
               <Text className="mt-4 text-2xl font-bold text-text">
-                {profile.name}
+                {profile.name ?? "Complete your profile"}
               </Text>
-              <Text className="mt-1 text-base text-muted">{profile.phone}</Text>
+              <Text className="mt-1 text-base text-muted">
+                {profile.phone ?? "No phone added"}
+              </Text>
               <View className="mt-4 rounded-full bg-red-50 px-4 py-2">
                 <Text className="font-bold text-primary">
-                  {getBloodGroupLabel(profile.bloodGroup)}
+                  {profile.bloodGroup
+                    ? getBloodGroupLabel(profile.bloodGroup)
+                    : "Blood group not set"}
                 </Text>
               </View>
               <Text
-                className={`mt-3 text-sm font-semibold ${profile.isPhoneVerified ? "text-success" : "text-muted"}`}
+                className={`mt-3 text-sm font-semibold ${profile.isAvailable ? "text-success" : "text-muted"}`}
               >
-                {profile.isPhoneVerified ? "Phone verified" : "Phone not verified"}
+                {profile.isAvailable
+                  ? "Available to donate"
+                  : "Currently unavailable"}
               </Text>
             </View>
 
@@ -318,6 +334,41 @@ export default function ProfileScreen() {
                   value={draft.name ?? ""}
                   onChangeText={(value) => setDraftText("name", value)}
                 />
+                <View className="mb-4">
+                  <Text className="mb-2 text-sm font-semibold text-text">
+                    Mobile Number
+                  </Text>
+                  <View className="flex-row items-center rounded-xl border border-border bg-white px-4">
+                    <Text className="mr-2 font-semibold text-text">+91</Text>
+                    <TextInput
+                      className="flex-1 py-3 text-text"
+                      value={draft.phone ?? ""}
+                      keyboardType="phone-pad"
+                      maxLength={10}
+                      onChangeText={(value) =>
+                        setDraft((current) => ({
+                          ...current,
+                          phone: value.replace(/\D/g, ""),
+                        }))
+                      }
+                      editable={!saving}
+                    />
+                  </View>
+                </View>
+                <View className="mb-4 flex-row items-center justify-between rounded-xl border border-border bg-white px-4 py-3">
+                  <Text className="text-sm font-semibold text-text">
+                    Available to Donate
+                  </Text>
+                  <Switch
+                    value={draft.isAvailable ?? true}
+                    onValueChange={(value) =>
+                      setDraft((current) => ({ ...current, isAvailable: value }))
+                    }
+                    disabled={saving}
+                    trackColor={{ false: "#D1D5DB", true: "#B42335" }}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
                 <Text className="mb-2 text-sm font-semibold text-text">
                   Blood group
                 </Text>
@@ -386,9 +437,6 @@ export default function ProfileScreen() {
                   value={draft.state ?? ""}
                   onChangeText={(value) => setDraftText("state", value)}
                 />
-                <Text className="mb-4 text-sm text-muted">
-                  Phone number changes are not available here.
-                </Text>
                 {saveError ? (
                   <Text className="mb-4 text-sm text-error">{saveError}</Text>
                 ) : null}
@@ -420,8 +468,12 @@ export default function ProfileScreen() {
                   <Detail label="Name" value={profile.name} />
                   <Detail label="Phone" value={profile.phone} />
                   <Detail
-                    label="Phone verification"
-                    value={profile.isPhoneVerified ? "Verified" : "Not verified"}
+                    label="Donor status"
+                    value={
+                      profile.isAvailable
+                        ? "Available to donate"
+                        : "Unavailable"
+                    }
                   />
                 </View>
 

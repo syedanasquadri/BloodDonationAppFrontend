@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "dependencies": {
     "@expo/ui": "~57.0.20",
+    "@react-native-google-signin/google-signin": "^17.0.0",
     "@types/axios": "^0.9.36",
     "axios": "^1.21.0",
     "expo": "~57.0.25",
