@@ -13,6 +13,9 @@ import {
 } from "@/lib/token-storage";
 import { logoutSession } from "@/api/auth";
 import { getCurrentUserProfile, type UserProfile } from "@/api/users";
+import { queryClient } from "@/lib/query-client";
+import { queryKeys } from "@/lib/query-keys";
+import { captureException } from "@/lib/sentry";
 import { subscribeToAuthInvalidation } from "./auth-events";
 import { sessionCoordinator } from "./session-coordinator";
 
@@ -46,11 +49,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const setAuthUser = useCallback((profile: UserProfile) => {
     setUser(profile);
     setNeedsOnboarding(isOnboardingRequired(profile));
+    queryClient.setQueryData(queryKeys.profile, profile);
   }, []);
 
   const fetchProfile = useCallback(async (): Promise<UserProfile | null> => {
     try {
-      const profile = await getCurrentUserProfile();
+      const profile = await queryClient.fetchQuery({
+        queryKey: queryKeys.profile,
+        queryFn: ({ signal }) => getCurrentUserProfile(signal),
+      });
       setAuthUser(profile);
       return profile;
     } catch {
@@ -70,6 +77,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const unsubscribe = subscribeToAuthInvalidation(() => {
+      queryClient.clear();
       setIsAuthenticated(false);
       setUser(null);
       setNeedsOnboarding(null);
@@ -90,6 +98,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setIsAuthenticated(hasSession);
       } catch (error) {
         console.error("Session restoration failed:", error);
+        captureException(error, { area: "AuthContext.restoreSession" });
         setIsAuthenticated(false);
       } finally {
         setIsLoading(false);
@@ -104,6 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = async () => {
     const refreshSettled = sessionCoordinator.beginLogout();
+    queryClient.clear();
     setIsAuthenticated(false);
     setNeedsOnboarding(null);
 

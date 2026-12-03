@@ -1,6 +1,6 @@
 module.exports = {
   expo: {
-    name: "blood_sample",
+    name: "DUA",
     slug: "blood_sample",
     version: "1.0.0",
     orientation: "portrait",
@@ -12,9 +12,10 @@ module.exports = {
     },
     android: {
       package: "com.syedanasquadri.bloodsample",
+      versionCode: 1,
       googleServicesFile: "./google-services.json",
       adaptiveIcon: {
-        backgroundColor: "#E6F4FE",
+        backgroundColor: "#FAF8F5",
         foregroundImage: "./assets/images/android-icon-foreground.png",
         backgroundImage: "./assets/images/android-icon-background.png",
         monochromeImage: "./assets/images/android-icon-monochrome.png",
@@ -34,7 +35,7 @@ module.exports = {
       [
         "expo-splash-screen",
         {
-          backgroundColor: "#208AEF",
+          backgroundColor: "#FAF8F5",
           image: "./assets/images/splash-icon.png",
           imageWidth: 76,
         },
@@ -57,6 +58,7 @@ module.exports = {
         },
       ],
       "@react-native-google-signin/google-signin",
+      "@sentry/react-native",
     ],
     experiments: {
       typedRoutes: true,

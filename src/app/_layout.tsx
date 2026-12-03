@@ -1,10 +1,22 @@
 import "../global.css";
 import { useEffect } from "react";
 import { Platform } from "react-native";
-import { Stack, useRouter, useSegments } from "expo-router";
+import {
+  Stack,
+  useNavigationContainerRef,
+  useRouter,
+  useSegments,
+} from "expo-router";
 import { GoogleSignin } from "@react-native-google-signin/google-signin";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { NotificationProvider } from "@/context/NotificationContext";
+import { queryClient, subscribeAppFocusManager } from "@/lib/query-client";
+import {
+  Sentry,
+  isSentryEnabled,
+  navigationIntegration,
+} from "@/lib/sentry";
 
 const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim() ?? "";
@@ -60,12 +72,28 @@ function RootNavigator() {
   );
 }
 
-export default function Layout() {
+function Layout() {
+  const navigationRef = useNavigationContainerRef();
+
+  useEffect(() => {
+    if (isSentryEnabled && navigationRef) {
+      navigationIntegration.registerNavigationContainer(navigationRef);
+    }
+  }, [navigationRef]);
+
+  useEffect(() => {
+    return subscribeAppFocusManager();
+  }, []);
+
   return (
-    <AuthProvider>
-      <NotificationProvider>
-        <RootNavigator />
-      </NotificationProvider>
-    </AuthProvider>
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <NotificationProvider>
+          <RootNavigator />
+        </NotificationProvider>
+      </AuthProvider>
+    </QueryClientProvider>
   );
 }
+
+export default isSentryEnabled ? Sentry.wrap(Layout) : Layout;

@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "982463033184-ocbln85ckl4n6r1hgpa080m57cjmdkib.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.syedanasquadri.bloodsample",
+            "certificate_hash": "1287b426a42ed473f8cbeebe7d29973c5f4a9338"
+          }
+        },
+        {
           "client_id": "982463033184-p932ocjerah9o28mqc71svr06itlvfgc.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {

@@ -1,4 +1,4 @@
-import axios from "axios";
+import { isAxiosError } from "axios";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -11,21 +11,22 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getCurrentUserProfile,
   updateUserProfile,
 } from "@/api/users";
 import type {
   UpdateUserProfileInput,
-  UserProfile,
 } from "@/api/users";
 import { BLOOD_GROUPS, getBloodGroupLabel } from "@/constants/bloodGroups";
 import type { BloodGroup } from "@/constants/bloodGroups";
 import { useAuth } from "@/context/AuthContext";
 import { getCurrentLocationWithAddress } from "@/lib/location";
+import { queryKeys } from "@/lib/query-keys";
 
 const getErrorMessage = (error: unknown): string => {
-  if (axios.isAxiosError(error)) {
+  if (isAxiosError(error)) {
     const responseMessage = error.response?.data?.message;
     if (typeof responseMessage === "string") return responseMessage;
     if (!error.response) return "Check your connection and try again.";
@@ -35,7 +36,7 @@ const getErrorMessage = (error: unknown): string => {
 };
 
 const getSaveErrorMessage = (error: unknown): string => {
-  if (axios.isAxiosError(error)) {
+  if (isAxiosError(error)) {
     const responseMessage = error.response?.data?.message;
     if (typeof responseMessage === "string") return responseMessage;
     if (!error.response) return "Check your connection and try again.";
@@ -90,19 +91,44 @@ function EditField({ label, value, onChangeText, editable = true }: EditFieldPro
 
 export default function ProfileScreen() {
   const router = useRouter();
-  const { logout, refreshUser } = useAuth();
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [retryKey, setRetryKey] = useState(0);
+  const queryClient = useQueryClient();
+  const { logout, setAuthUser } = useAuth();
   const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [draft, setDraft] = useState<UpdateUserProfileInput>({});
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationStatus, setLocationStatus] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const profileQuery = useQuery({
+    queryKey: queryKeys.profile,
+    queryFn: ({ signal }) => getCurrentUserProfile(signal),
+  });
+
+  const updateProfileMutation = useMutation({
+    mutationFn: ({
+      userId,
+      input,
+    }: {
+      userId: number;
+      input: UpdateUserProfileInput;
+    }) => updateUserProfile(userId, input),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(queryKeys.profile, updated);
+      setAuthUser(updated);
+      setEditing(false);
+      setSaveError(null);
+    },
+    onError: (error) => {
+      setSaveError(getSaveErrorMessage(error));
+    },
+  });
+
+  const profile = profileQuery.data ?? null;
+  const loading = profileQuery.isPending;
+  const loadError = profileQuery.error ? getErrorMessage(profileQuery.error) : null;
+  const saving = updateProfileMutation.isPending;
 
   useEffect(() => {
     return () => {
@@ -121,31 +147,6 @@ export default function ProfileScreen() {
       setLocationStatus(null);
     }, durationMs);
   };
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-
-    setLoading(true);
-    setLoadError(null);
-    getCurrentUserProfile(controller.signal)
-      .then((data) => {
-        if (active) setProfile(data);
-      })
-      .catch((error: unknown) => {
-        if (active && !controller.signal.aborted) {
-          setLoadError(getErrorMessage(error));
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [retryKey]);
 
   const beginEditing = () => {
     if (!profile) return;
@@ -221,28 +222,27 @@ export default function ProfileScreen() {
       return;
     }
 
-    setSaving(true);
     setSaveError(null);
-    try {
-      const updated = await updateUserProfile(profile.id, {
-        name: draft.name.trim(),
-        phone: cleanedPhone,
-        bloodGroup: draft.bloodGroup,
-        isAvailable: draft.isAvailable ?? profile.isAvailable,
-        address: draft.address?.trim() || null,
-        city: draft.city?.trim() || null,
-        state: draft.state?.trim() || null,
-        latitude: draft.latitude !== undefined ? draft.latitude : profile.latitude,
-        longitude: draft.longitude !== undefined ? draft.longitude : profile.longitude,
-      });
-      setProfile((current) => (current ? { ...current, ...updated } : current));
-      void refreshUser();
-      setEditing(false);
-    } catch (error) {
-      setSaveError(getSaveErrorMessage(error));
-    } finally {
-      setSaving(false);
-    }
+    await updateProfileMutation
+      .mutateAsync({
+        userId: profile.id,
+        input: {
+          name: draft.name.trim(),
+          phone: cleanedPhone,
+          bloodGroup: draft.bloodGroup,
+          isAvailable: draft.isAvailable ?? profile.isAvailable,
+          address: draft.address?.trim() || null,
+          city: draft.city?.trim() || null,
+          state: draft.state?.trim() || null,
+          latitude:
+            draft.latitude !== undefined ? draft.latitude : profile.latitude,
+          longitude:
+            draft.longitude !== undefined
+              ? draft.longitude
+              : profile.longitude,
+        },
+      })
+      .catch(() => {});
   };
 
   const handleLogout = async () => {
@@ -289,7 +289,7 @@ export default function ProfileScreen() {
             <Text className="mb-4 text-center text-error">{loadError}</Text>
             <Pressable
               className="rounded-xl bg-primary px-6 py-3"
-              onPress={() => setRetryKey((key) => key + 1)}
+              onPress={() => void profileQuery.refetch()}
             >
               <Text className="font-bold text-white">Retry</Text>
             </Pressable>

@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
+import { useQuery } from "@tanstack/react-query";
 import { getCurrentUserProfile } from "@/api/users";
-import type { UserProfile } from "@/api/users";
 import { NotificationBell } from "@/components/NotificationBell";
+import { queryKeys } from "@/lib/query-keys";
 
 type ActionCardProps = {
   icon: string;
@@ -39,25 +39,10 @@ const getInitials = (name?: string | null) =>
 
 export default function HomeScreen() {
   const router = useRouter();
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-
-    getCurrentUserProfile(controller.signal)
-      .then((user) => {
-        if (active) setProfile(user);
-      })
-      .catch(() => {
-        // The dashboard remains usable if the profile request cannot load.
-      });
-
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, []);
+  const { data: profile } = useQuery({
+    queryKey: queryKeys.profile,
+    queryFn: ({ signal }) => getCurrentUserProfile(signal),
+  });
 
   const firstName = profile?.name?.trim().split(/\s+/)[0];
 

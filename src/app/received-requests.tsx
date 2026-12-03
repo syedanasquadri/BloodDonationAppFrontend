@@ -1,5 +1,5 @@
-import axios from "axios";
-import { useEffect, useRef, useState } from "react";
+import { isAxiosError } from "axios";
+import { useState } from "react";
 import {
   Alert,
   Linking,
@@ -9,6 +9,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getReceivedDonationRequests,
   updateDonationRequestStatus,
@@ -20,6 +21,7 @@ import type {
   UrgencyLevel,
 } from "@/api/donationRequests";
 import { getBloodGroupLabel } from "@/constants/bloodGroups";
+import { queryKeys } from "@/lib/query-keys";
 
 type ActionFeedback = {
   kind: "success" | "error";
@@ -27,7 +29,7 @@ type ActionFeedback = {
 };
 
 const getErrorMessage = (error: unknown): string => {
-  if (axios.isAxiosError(error)) {
+  if (isAxiosError(error)) {
     const responseMessage = error.response?.data?.message;
     if (typeof responseMessage === "string") return responseMessage;
     if (!error.response) return "Check your connection and try again.";
@@ -37,7 +39,7 @@ const getErrorMessage = (error: unknown): string => {
 };
 
 const getActionErrorMessage = (error: unknown): string => {
-  if (axios.isAxiosError(error)) {
+  if (isAxiosError(error)) {
     const responseMessage = error.response?.data?.message;
     if (typeof responseMessage === "string") return responseMessage;
     if (!error.response) return "Check your connection and try again.";
@@ -130,81 +132,49 @@ const handleWhatsApp = async (phone: string) => {
 };
 
 export default function ReceivedRequestsScreen() {
-  const [requests, setRequests] = useState<ReceivedDonationRequest[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
+  const queryClient = useQueryClient();
   const [updatingRequestId, setUpdatingRequestId] = useState<number | null>(
     null,
   );
   const [actionFeedback, setActionFeedback] = useState<
     Record<number, ActionFeedback | undefined>
   >({});
-  const updateInFlight = useRef(false);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
+  const {
+    data: requests = [],
+    isPending,
+    isRefetching,
+    isFetched,
+    error: queryError,
+    refetch,
+  } = useQuery({
+    queryKey: queryKeys.receivedRequests,
+    queryFn: ({ signal }) => getReceivedDonationRequests(signal),
+  });
 
-    const loadRequests = async () => {
-      setLoadError(null);
-      if (reloadKey === 0) setLoading(true);
-      else setRefreshing(true);
-
-      try {
-        const data = await getReceivedDonationRequests(controller.signal);
-        if (active) setRequests(data);
-      } catch (error) {
-        if (active && !controller.signal.aborted) {
-          setLoadError(getErrorMessage(error));
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-          setRefreshing(false);
-          setHasLoaded(true);
-        }
-      }
-    };
-
-    void loadRequests();
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [reloadKey]);
-
-  const refreshRequests = () => {
-    if (refreshing || loading) return;
-    setRefreshing(true);
-    setReloadKey((current) => current + 1);
-  };
-
-  const handleDecision = async (
-    request: ReceivedDonationRequest,
-    status: DonationRequestDecision,
-  ) => {
-    if (updateInFlight.current || request.status !== "PENDING") return;
-
-    updateInFlight.current = true;
-    setUpdatingRequestId(request.id);
-    setActionFeedback((current) => ({ ...current, [request.id]: undefined }));
-
-    try {
-      const updatedRequest = await updateDonationRequestStatus(
-        request.id,
-        status,
-      );
-      setRequests((current) =>
-        current.map((item) =>
-          item.id === updatedRequest.id ? updatedRequest : item,
-        ),
+  const decisionMutation = useMutation({
+    mutationFn: ({
+      id,
+      status,
+    }: {
+      id: number;
+      status: DonationRequestDecision;
+    }) => updateDonationRequestStatus(id, status),
+    onMutate: ({ id }) => {
+      setUpdatingRequestId(id);
+      setActionFeedback((current) => ({ ...current, [id]: undefined }));
+    },
+    onSuccess: (updatedRequest, { status }) => {
+      queryClient.setQueryData<ReceivedDonationRequest[]>(
+        queryKeys.receivedRequests,
+        (current = []) =>
+          current.map((item) =>
+            item.id === updatedRequest.id ? updatedRequest : item,
+          ),
       );
       setActionFeedback((current) => ({
         ...current,
-        [request.id]: {
+        [updatedRequest.id]: {
           kind: "success",
           message:
             status === "ACCEPTED"
@@ -212,21 +182,37 @@ export default function ReceivedRequestsScreen() {
               : "Request rejected.",
         },
       }));
-    } catch (error) {
+    },
+    onError: (error, { id }) => {
       setActionFeedback((current) => ({
         ...current,
-        [request.id]: {
+        [id]: {
           kind: "error",
           message: getActionErrorMessage(error),
         },
       }));
-    } finally {
-      updateInFlight.current = false;
+    },
+    onSettled: () => {
       setUpdatingRequestId(null);
-    }
+    },
+  });
+
+  const refreshing = isRefetching && !isPending;
+  const isFetching = isPending || isRefetching;
+  const loadError = queryError ? getErrorMessage(queryError) : null;
+
+  const refreshRequests = () => {
+    if (isFetching) return;
+    void refetch();
   };
 
-  const isFetching = loading || refreshing;
+  const handleDecision = async (
+    request: ReceivedDonationRequest,
+    status: DonationRequestDecision,
+  ) => {
+    if (decisionMutation.isPending || request.status !== "PENDING") return;
+    await decisionMutation.mutateAsync({ id: request.id, status }).catch(() => {});
+  };
 
   return (
     <ScrollView
@@ -250,7 +236,7 @@ export default function ReceivedRequestsScreen() {
           accessibilityLabel="Refresh received requests"
           className="rounded-xl border border-border bg-white px-4 py-3"
           onPress={refreshRequests}
-          disabled={refreshing}
+          disabled={isFetching}
         >
           <Text className="font-semibold text-primary">
             {refreshing ? "Refreshing..." : "Refresh"}
@@ -260,7 +246,7 @@ export default function ReceivedRequestsScreen() {
 
       {isFetching && requests.length === 0 && (
         <Text className="py-6 text-center text-muted">
-          {hasLoaded ? "Refreshing requests..." : "Loading received requests..."}
+          {isFetched ? "Refreshing requests..." : "Loading received requests..."}
         </Text>
       )}
 
