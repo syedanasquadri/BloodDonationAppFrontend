@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getDonors } from "@/api/donors";
 import DonorCard from "@/components/DonorCard";
 import DonationRequestSheet from "@/components/DonationRequestSheet";
+import RadarSearch from "@/components/RadarSearch";
 import Toast from "@/components/Toast";
 import type { DonorSearchResult } from "@/types/donorTypes";
 import {
@@ -257,9 +258,7 @@ export default function Donors() {
             )}
           </View>
         )}
-        {isLoading && (
-          <Text className="text-muted">Searching for donors...</Text>
-        )}
+        {isLoading && <RadarSearch />}
 
         {!isLoading && visibleError && (
           <View className="items-center">
@@ -310,6 +309,11 @@ export default function Donors() {
         visible={visibleSelectedDonor !== null || broadcastSheetOpen}
         sending={requestStatus === "sending" || sendRequestMutation.isPending}
         error={requestError}
+        userCoords={
+          userCoords?.lat != null && userCoords?.lng != null
+            ? { lat: userCoords.lat, lon: userCoords.lng }
+            : null
+        }
         onClose={() => {
           if (sendRequestMutation.isPending) return;
           setSelectedDonor(null);

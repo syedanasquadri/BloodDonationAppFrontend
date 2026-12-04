@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -6,7 +6,6 @@ import {
   Pressable,
   ScrollView,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -20,6 +19,8 @@ import {
   setPendingDonationRequestDetails,
   type UrgencyLevel,
 } from "@/api/donationRequests";
+import HospitalAutocomplete from "@/components/HospitalAutocomplete";
+import { getCurrentLocationWithAddress } from "@/lib/location";
 
 type Props = {
   donor?: DonorSearchResult | null;
@@ -28,6 +29,7 @@ type Props = {
   visible: boolean;
   sending: boolean;
   error: string | null;
+  userCoords?: { lat: number; lon: number } | null;
   onClose: () => void;
   onConfirm: (details?: {
     bloodGroup?: BloodGroup;
@@ -74,6 +76,7 @@ export default function DonationRequestSheet({
   visible,
   sending,
   error,
+  userCoords,
   onClose,
   onConfirm,
 }: Props) {
@@ -87,6 +90,41 @@ export default function DonationRequestSheet({
   );
   const [hospitalName, setHospitalName] = useState("");
   const [hospitalCity, setHospitalCity] = useState("");
+  const [nameTouched, setNameTouched] = useState(false);
+  const [cityTouched, setCityTouched] = useState(false);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [fallbackCoords, setFallbackCoords] = useState<{
+    lat: number;
+    lon: number;
+  } | null>(null);
+  const locationRequestedRef = useRef(false);
+
+  useEffect(() => {
+    if (!visible || userCoords !== undefined || locationRequestedRef.current) {
+      return;
+    }
+
+    locationRequestedRef.current = true;
+    let active = true;
+
+    getCurrentLocationWithAddress()
+      .then((loc) => {
+        if (!active) return;
+        setFallbackCoords(
+          loc ? { lat: loc.latitude, lon: loc.longitude } : null,
+        );
+      })
+      .catch(() => {
+        if (active) setFallbackCoords(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [visible, userCoords]);
+
+  const effectiveCoords =
+    userCoords !== undefined ? userCoords : fallbackCoords;
 
   useEffect(() => {
     if (visible) {
@@ -98,6 +136,9 @@ export default function DonationRequestSheet({
       setUrgency("WITHIN_24H");
       setHospitalName("");
       setHospitalCity("");
+      setNameTouched(false);
+      setCityTouched(false);
+      setSubmitAttempted(false);
       setPendingDonationRequestDetails(null);
     }
   }, [visible, broadcastBloodGroup, isBroadcastMode]);
@@ -114,20 +155,38 @@ export default function DonationRequestSheet({
       : null;
   const locationDetails = [location, distanceText].filter(Boolean).join(" · ");
 
+  const trimmedHospital = hospitalName.trim();
+  const trimmedCity = hospitalCity.trim();
+  const isFormValid = trimmedHospital.length > 0 && trimmedCity.length > 0;
+  const nameErrorMessage =
+    (nameTouched || submitAttempted) && trimmedHospital.length === 0
+      ? "Hospital name is required"
+      : null;
+  const cityErrorMessage =
+    (cityTouched || submitAttempted) && trimmedCity.length === 0
+      ? "Area / City is required"
+      : null;
+
   const dismiss = () => {
     if (!sending) {
       setPendingDonationRequestDetails(null);
       setUrgency("WITHIN_24H");
       setHospitalName("");
       setHospitalCity("");
+      setNameTouched(false);
+      setCityTouched(false);
+      setSubmitAttempted(false);
       onClose();
     }
   };
 
   const handleConfirm = () => {
     if (sending || (!donor && !isBroadcastMode)) return;
-    const trimmedHospital = hospitalName.trim() || undefined;
-    const trimmedCity = hospitalCity.trim() || undefined;
+
+    if (!isFormValid) {
+      setSubmitAttempted(true);
+      return;
+    }
 
     setPendingDonationRequestDetails({
       hospitalName: trimmedHospital,
@@ -300,31 +359,24 @@ export default function DonationRequestSheet({
               })}
             </View>
 
-            {/* Hospital / Clinic Name */}
-            <Text className="mb-1.5 text-sm font-semibold text-text">
-              Hospital / Clinic Name (Optional)
-            </Text>
-            <TextInput
-              className="mb-3 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text"
-              placeholder="e.g., Apollo Hospital"
-              placeholderTextColor="#9CA3AF"
-              value={hospitalName}
-              onChangeText={setHospitalName}
-              maxLength={120}
-              editable={!sending}
-            />
-
-            {/* Area / City */}
-            <Text className="mb-1.5 text-sm font-semibold text-text">
-              Area / City (Optional)
-            </Text>
-            <TextInput
-              className="mb-4 rounded-xl border border-border bg-white px-4 py-3 text-sm text-text"
-              placeholder="e.g., Indiranagar, Bengaluru"
-              placeholderTextColor="#9CA3AF"
-              value={hospitalCity}
-              onChangeText={setHospitalCity}
-              maxLength={100}
+            <HospitalAutocomplete
+              coords={effectiveCoords}
+              name={hospitalName}
+              city={hospitalCity}
+              onChange={({ name, city }) => {
+                if (name !== hospitalName) {
+                  setNameTouched(true);
+                }
+                if (city !== hospitalCity) {
+                  setCityTouched(true);
+                }
+                setHospitalName(name);
+                setHospitalCity(city);
+              }}
+              nameError={nameErrorMessage}
+              cityError={cityErrorMessage}
+              onBlurName={() => setNameTouched(true)}
+              onBlurCity={() => setCityTouched(true)}
               editable={!sending}
             />
 
@@ -336,9 +388,15 @@ export default function DonationRequestSheet({
 
             <Pressable
               accessibilityRole="button"
-              className={`mb-3 h-[52px] items-center justify-center rounded-xl ${sending ? "bg-muted" : "bg-primary"}`}
+              className={`mb-3 h-[52px] items-center justify-center rounded-xl ${
+                sending
+                  ? "bg-muted"
+                  : !isFormValid
+                    ? "bg-primary opacity-50"
+                    : "bg-primary"
+              }`}
               onPress={handleConfirm}
-              disabled={sending || (!donor && !isBroadcastMode)}
+              disabled={sending || (!donor && !isBroadcastMode) || !isFormValid}
             >
               <Text className="font-bold text-white">
                 {sending
