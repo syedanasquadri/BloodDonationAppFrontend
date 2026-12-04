@@ -1,7 +1,7 @@
 import { isAxiosError } from "axios";
 import { useEffect, useRef, useState } from "react";
 import { View, Text, Pressable, ScrollView } from "react-native";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getDonors } from "@/api/donors";
 import DonorCard from "@/components/DonorCard";
@@ -9,7 +9,12 @@ import DonationRequestSheet from "@/components/DonationRequestSheet";
 import RadarSearch from "@/components/RadarSearch";
 import Toast from "@/components/Toast";
 import type { DonorSearchResult } from "@/types/donorTypes";
-import { createDonationRequest } from "@/api/donationRequests";
+import {
+  createDonationRequest,
+  triggerEmergencyBroadcast,
+  type EmergencyBroadcastRecord,
+  type UrgencyLevel,
+} from "@/api/donationRequests";
 import {
   BLOOD_GROUPS,
   getBloodGroupLabel,
@@ -44,6 +49,7 @@ const getRequestErrorMessage = (error: unknown): string => {
 };
 
 export default function Donors() {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { bloodGroup: bloodGroupParam } = useLocalSearchParams<{
     bloodGroup?: string | string[];
@@ -74,6 +80,11 @@ export default function Donors() {
     () => new Set(),
   );
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [broadcastSheetOpen, setBroadcastSheetOpen] = useState(false);
+  const [activeBroadcast, setActiveBroadcast] =
+    useState<EmergencyBroadcastRecord | null>(null);
+  const [requestStatus, setRequestStatus] = useState<"idle" | "sending" | "error">("idle");
+  const requestInFlight = useRef(false);
 
   // Silently resolve user GPS coordinates once on mount (falling back to AuthContext saved coordinates)
   useEffect(() => {
@@ -142,13 +153,43 @@ export default function Donors() {
     (userCoords === null || donorsQuery.isPending);
   const visibleSelectedDonor = validBloodGroup ? selectedDonor : null;
 
-  const handleSendRequest = async () => {
-    if (
-      !visibleSelectedDonor ||
-      !validBloodGroup ||
-      sendRequestMutation.isPending
-    )
+  const handleSendRequest = async (details?: {
+    bloodGroup?: BloodGroup;
+    hospitalName?: string;
+    hospitalCity?: string;
+    urgency?: UrgencyLevel;
+  }) => {
+    if (!validBloodGroup || requestInFlight.current) return;
+
+    if (broadcastSheetOpen) {
+      requestInFlight.current = true;
+      setRequestStatus("sending");
+      setRequestError(null);
+      try {
+        const created = await triggerEmergencyBroadcast({
+          bloodGroup: details?.bloodGroup ?? validBloodGroup,
+          lat: userCoords?.lat,
+          lng: userCoords?.lng,
+          hospitalName: details?.hospitalName,
+          hospitalCity: details?.hospitalCity,
+          urgency: details?.urgency ?? "CRITICAL",
+        });
+        setActiveBroadcast(created);
+        setBroadcastSheetOpen(false);
+        setRequestStatus("idle");
+        setSuccessMessage(
+          `Wave ${created.currentWave}: Notified ${created.notifiedCount} nearest donors.`,
+        );
+      } catch (requestFailure) {
+        setRequestError(getRequestErrorMessage(requestFailure));
+        setRequestStatus("error");
+      } finally {
+        requestInFlight.current = false;
+      }
       return;
+    }
+
+    if (!visibleSelectedDonor || sendRequestMutation.isPending) return;
     if (requestedDonorIds.has(visibleSelectedDonor.id)) return;
 
     setRequestError(null);
@@ -156,6 +197,9 @@ export default function Donors() {
       .mutateAsync({
         donorId: visibleSelectedDonor.id,
         bloodGroup: validBloodGroup,
+        hospitalName: details?.hospitalName,
+        hospitalCity: details?.hospitalCity,
+        urgency: details?.urgency,
       })
       .catch(() => {});
   };
@@ -175,9 +219,45 @@ export default function Donors() {
         keyboardShouldPersistTaps="handled"
       >
         <Text className="text-3xl font-bold text-text">Available Donors</Text>
-        <Text className="mb-6 mt-2 text-base text-muted">
+        <Text className="mb-4 mt-2 text-base text-muted">
           Compatible donors for {bloodGroupLabel}
         </Text>
+        {validBloodGroup && (
+          <View className="mb-6 rounded-2xl border border-red-200 bg-red-50/70 p-4">
+            <Text className="text-xs font-bold uppercase tracking-wider text-red-700">
+              Urgent Need?
+            </Text>
+            <Text className="mt-1 text-sm leading-5 text-text">
+              Alert the 10 nearest compatible donors at once and automatically expand every 5 minutes until accepted.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              className="mt-3 h-12 items-center justify-center rounded-xl bg-primary px-4 active:opacity-85"
+              onPress={() => {
+                if (requestInFlight.current) return;
+                setSelectedDonor(null);
+                setBroadcastSheetOpen(true);
+                setRequestStatus("idle");
+                setRequestError(null);
+              }}
+            >
+              <Text className="font-bold text-white">
+                Emergency Broadcast (10 Nearest Donors)
+              </Text>
+            </Pressable>
+            {activeBroadcast && (
+              <Pressable
+                accessibilityRole="button"
+                className="mt-2.5 items-center py-1"
+                onPress={() => router.push("/my-requests")}
+              >
+                <Text className="text-xs font-semibold text-primary">
+                  Wave {activeBroadcast.currentWave} active · Track live status in My Requests →
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        )}
         {isLoading && <RadarSearch />}
 
         {!isLoading && visibleError && (
@@ -209,7 +289,7 @@ export default function Donors() {
             distanceKm={donor.distanceKm}
             matchType={donor.matchType}
             requested={requestedDonorIds.has(donor.id)}
-            disabled={sendRequestMutation.isPending}
+            disabled={sendRequestMutation.isPending || requestInFlight.current}
             onRequest={() => {
               if (
                 requestedDonorIds.has(donor.id) ||
@@ -225,8 +305,9 @@ export default function Donors() {
 
       <DonationRequestSheet
         donor={visibleSelectedDonor}
-        visible={visibleSelectedDonor !== null}
-        sending={sendRequestMutation.isPending}
+        broadcastBloodGroup={broadcastSheetOpen ? (validBloodGroup ?? null) : null}
+        visible={visibleSelectedDonor !== null || broadcastSheetOpen}
+        sending={requestStatus === "sending" || sendRequestMutation.isPending}
         error={requestError}
         userCoords={
           userCoords?.lat != null && userCoords?.lng != null
@@ -236,6 +317,8 @@ export default function Donors() {
         onClose={() => {
           if (sendRequestMutation.isPending) return;
           setSelectedDonor(null);
+          setBroadcastSheetOpen(false);
+          setRequestStatus("idle");
           setRequestError(null);
         }}
         onConfirm={handleSendRequest}

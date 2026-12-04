@@ -28,6 +28,7 @@ import {
   type NotificationListResponse,
   type NotificationRecord,
 } from "@/api/notifications";
+import type { EmergencyBroadcastRecord } from "@/api/donationRequests";
 
 interface NotificationContextType {
   notifications: NotificationRecord[];
@@ -35,6 +36,7 @@ interface NotificationContextType {
   isLoading: boolean;
   isRefreshing: boolean;
   expoPushToken: string | null;
+  latestBroadcastUpdate: EmergencyBroadcastRecord | null;
   refreshNotifications: () => Promise<void>;
   markAsRead: (id: number) => Promise<void>;
   markAllAsRead: () => Promise<void>;
@@ -51,6 +53,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
 
   const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
+  const [latestBroadcastUpdate, setLatestBroadcastUpdate] =
+    useState<EmergencyBroadcastRecord | null>(null);
 
   const socketRef = useRef<Socket | null>(null);
   const tokenRef = useRef<string | null>(null);
@@ -389,6 +393,16 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         },
       );
 
+      // Listen for emergency broadcast wave updates
+      socket.on(
+        "broadcast:updated",
+        (payload: { broadcast?: EmergencyBroadcastRecord }) => {
+          if (isMounted && payload?.broadcast) {
+            setLatestBroadcastUpdate(payload.broadcast);
+          }
+        },
+      );
+
       socket.on("connect_error", async (error) => {
         console.warn("[Socket.IO] Connection error:", error.message);
 
@@ -433,6 +447,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         isLoading,
         isRefreshing,
         expoPushToken,
+        latestBroadcastUpdate,
         refreshNotifications,
         markAsRead,
         markAllAsRead,

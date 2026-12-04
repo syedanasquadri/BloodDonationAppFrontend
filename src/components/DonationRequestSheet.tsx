@@ -9,7 +9,11 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { getBloodGroupLabel } from "@/constants/bloodGroups";
+import {
+  BLOOD_GROUPS,
+  getBloodGroupLabel,
+  type BloodGroup,
+} from "@/constants/bloodGroups";
 import type { DonorSearchResult } from "@/types/donorTypes";
 import {
   setPendingDonationRequestDetails,
@@ -19,13 +23,16 @@ import HospitalAutocomplete from "@/components/HospitalAutocomplete";
 import { getCurrentLocationWithAddress } from "@/lib/location";
 
 type Props = {
-  donor: DonorSearchResult | null;
+  donor?: DonorSearchResult | null;
+  broadcastBloodGroup?: BloodGroup | null;
+  allowBloodGroupSelection?: boolean;
   visible: boolean;
   sending: boolean;
   error: string | null;
   userCoords?: { lat: number; lon: number } | null;
   onClose: () => void;
   onConfirm: (details?: {
+    bloodGroup?: BloodGroup;
     hospitalName?: string;
     hospitalCity?: string;
     urgency?: UrgencyLevel;
@@ -63,7 +70,9 @@ const URGENCY_OPTIONS: Array<{
 ];
 
 export default function DonationRequestSheet({
-  donor,
+  donor = null,
+  broadcastBloodGroup = null,
+  allowBloodGroupSelection = false,
   visible,
   sending,
   error,
@@ -71,8 +80,14 @@ export default function DonationRequestSheet({
   onClose,
   onConfirm,
 }: Props) {
+  const isBroadcastMode = Boolean(broadcastBloodGroup || allowBloodGroupSelection);
   const insets = useSafeAreaInsets();
-  const [urgency, setUrgency] = useState<UrgencyLevel>("WITHIN_24H");
+  const [selectedBloodGroup, setSelectedBloodGroup] = useState<BloodGroup>(
+    broadcastBloodGroup ?? "A_POSITIVE",
+  );
+  const [urgency, setUrgency] = useState<UrgencyLevel>(
+    isBroadcastMode ? "CRITICAL" : "WITHIN_24H",
+  );
   const [hospitalName, setHospitalName] = useState("");
   const [hospitalCity, setHospitalCity] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
@@ -112,7 +127,12 @@ export default function DonationRequestSheet({
     userCoords !== undefined ? userCoords : fallbackCoords;
 
   useEffect(() => {
-    if (!visible) {
+    if (visible) {
+      if (broadcastBloodGroup) {
+        setSelectedBloodGroup(broadcastBloodGroup);
+      }
+      setUrgency(isBroadcastMode ? "CRITICAL" : "WITHIN_24H");
+    } else {
       setUrgency("WITHIN_24H");
       setHospitalName("");
       setHospitalCity("");
@@ -121,7 +141,7 @@ export default function DonationRequestSheet({
       setSubmitAttempted(false);
       setPendingDonationRequestDetails(null);
     }
-  }, [visible]);
+  }, [visible, broadcastBloodGroup, isBroadcastMode]);
 
   const location = [donor?.city, donor?.state]
     .map((part) => part?.trim())
@@ -161,7 +181,7 @@ export default function DonationRequestSheet({
   };
 
   const handleConfirm = () => {
-    if (sending || !donor) return;
+    if (sending || (!donor && !isBroadcastMode)) return;
 
     if (!isFormValid) {
       setSubmitAttempted(true);
@@ -175,6 +195,7 @@ export default function DonationRequestSheet({
     });
 
     onConfirm({
+      ...(isBroadcastMode && { bloodGroup: selectedBloodGroup }),
       hospitalName: trimmedHospital,
       hospitalCity: trimmedCity,
       urgency,
@@ -183,7 +204,7 @@ export default function DonationRequestSheet({
 
   return (
     <Modal
-      visible={visible && donor !== null}
+      visible={visible && (donor !== null || isBroadcastMode)}
       transparent
       animationType="slide"
       statusBarTranslucent
@@ -221,10 +242,67 @@ export default function DonationRequestSheet({
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            <Text className="text-2xl font-bold text-text">Send a request?</Text>
-            <Text className="mb-4 mt-1 text-sm leading-5 text-muted">
-              Your donation request will be sent directly to this donor.
+            <Text className="text-2xl font-bold text-text">
+              {isBroadcastMode ? "Emergency Broadcast" : "Send a request?"}
             </Text>
+            <Text className="mb-4 mt-1 text-sm leading-5 text-muted">
+              {isBroadcastMode
+                ? "Sends urgent alerts to the 10 nearest compatible donors and expands every 5 minutes until accepted."
+                : "Your donation request will be sent directly to this donor."}
+            </Text>
+
+            {isBroadcastMode && allowBloodGroupSelection && (
+              <View className="mb-4">
+                <Text className="mb-2 text-sm font-semibold text-text">
+                  Needed Blood Group
+                </Text>
+                <View className="flex-row flex-wrap gap-2">
+                  {BLOOD_GROUPS.map((group) => {
+                    const active = selectedBloodGroup === group.value;
+                    return (
+                      <Pressable
+                        key={group.value}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Select blood group ${group.label}`}
+                        onPress={() => setSelectedBloodGroup(group.value)}
+                        disabled={sending}
+                        className={`rounded-xl border px-3.5 py-2 ${
+                          active
+                            ? "border-primary bg-red-50"
+                            : "border-border bg-white"
+                        }`}
+                      >
+                        <Text
+                          className={`text-sm font-bold ${
+                            active ? "text-primary" : "text-text"
+                          }`}
+                        >
+                          {group.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+
+            {isBroadcastMode && !allowBloodGroupSelection && broadcastBloodGroup && (
+              <View className="mb-4 flex-row items-center justify-between rounded-2xl border border-red-200 bg-red-50/70 p-4">
+                <View className="mr-3 flex-1">
+                  <Text className="text-xs font-semibold uppercase tracking-wide text-red-700">
+                    Emergency Wave 1
+                  </Text>
+                  <Text className="mt-1 text-base font-bold text-text">
+                    10 nearest compatible donors
+                  </Text>
+                </View>
+                <View className="rounded-full bg-white px-4 py-2 border border-red-200">
+                  <Text className="font-bold text-primary">
+                    {getBloodGroupLabel(selectedBloodGroup)}
+                  </Text>
+                </View>
+              </View>
+            )}
 
             {donor && (
               <View className="mb-4 rounded-2xl border border-border bg-white p-4">
@@ -318,10 +396,16 @@ export default function DonationRequestSheet({
                     : "bg-primary"
               }`}
               onPress={handleConfirm}
-              disabled={sending || !donor || !isFormValid}
+              disabled={sending || (!donor && !isBroadcastMode) || !isFormValid}
             >
               <Text className="font-bold text-white">
-                {sending ? "Sending Request..." : "Confirm & Send Request"}
+                {sending
+                  ? isBroadcastMode
+                    ? "Sending Broadcast..."
+                    : "Sending Request..."
+                  : isBroadcastMode
+                    ? "Emergency Broadcast (10 Nearest Donors)"
+                    : "Confirm & Send Request"}
               </Text>
             </Pressable>
             <Pressable
