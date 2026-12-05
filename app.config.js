@@ -38,7 +38,7 @@ module.exports = {
         {
           backgroundColor: "#FAF8F5",
           image: "./assets/images/splash-icon.png",
-          imageWidth: 76,
+          imageWidth: 120,
         },
       ],
       "expo-image",
@@ -47,7 +47,7 @@ module.exports = {
       [
         "expo-notifications",
         {
-          icon: "./assets/images/icon.png",
+          icon: "./assets/images/notification-icon.png",
           color: "#B42335",
         },
       ],
