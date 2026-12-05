@@ -15,27 +15,30 @@ export function formatRemainingCountdown(
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
-export function formatBroadcastWaveStatus(
+export function formatBroadcastStatus(
   broadcast: EmergencyBroadcastRecord,
   nowMs: number,
 ): string {
-  const donorWord = broadcast.notifiedCount === 1 ? "donor" : "donors";
-
   switch (broadcast.status) {
     case "PENDING": {
       const countdown = formatRemainingCountdown(broadcast.nextWaveAt, nowMs);
-      const base = `Wave ${broadcast.currentWave}: Notified ${broadcast.notifiedCount} nearest ${donorWord}`;
-      return countdown
-        ? `${base} — expanding radius in ${countdown}`
-        : `${base} — expanding radius...`;
+      return countdown && countdown !== "00:00"
+        ? `Alerting more donors in ${countdown}`
+        : "Alerting more donors...";
     }
-    case "ACCEPTED":
-      return `Wave ${broadcast.currentWave}: Accepted by ${
-        broadcast.acceptedDonor?.name ?? "a compatible donor"
-      } (${broadcast.notifiedCount} ${donorWord} notified)`;
+    case "ACCEPTED": {
+      const acceptedCount = broadcast.acceptedDonors?.length ?? 1;
+      const acceptedBy =
+        acceptedCount > 1
+          ? `${acceptedCount} donors`
+          : (broadcast.acceptedDonor?.name ?? "a compatible donor");
+      return `Accepted by ${acceptedBy}`;
+    }
     case "CANCELLED":
-      return `Wave ${broadcast.currentWave}: Cancelled after notifying ${broadcast.notifiedCount} ${donorWord}`;
+      return "You cancelled this request";
     case "EXHAUSTED":
-      return `Wave ${broadcast.currentWave}: Notified all ${broadcast.notifiedCount} nearby compatible ${donorWord}`;
+      return "All nearby donors have been alerted. They can still accept.";
+    case "EXPIRED":
+      return "Closed after 2 days without a donor.";
   }
 }

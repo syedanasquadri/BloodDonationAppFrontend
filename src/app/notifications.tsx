@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  ActivityIndicator,
   FlatList,
   Pressable,
   RefreshControl,
@@ -9,6 +8,8 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
+import BloodLoader from "@/components/BloodLoader";
+import { getBloodGroupLabel } from "@/constants/bloodGroups";
 import { useNotifications } from "@/context/NotificationContext";
 import type { NotificationRecord, NotificationType } from "@/api/notifications";
 
@@ -28,6 +29,10 @@ const formatTimeAgo = (dateString: string): string => {
   return date.toLocaleDateString();
 };
 
+// Notifications saved before this version contain codes such as "A_POSITIVE".
+const formatMessage = (message: string): string =>
+  message.replace(/\b(?:AB|A|B|O)_(?:POSITIVE|NEGATIVE)\b/g, getBloodGroupLabel);
+
 const getNotificationIcon = (type: NotificationType): string => {
   switch (type) {
     case "DONATION_REQUEST":
@@ -40,6 +45,8 @@ const getNotificationIcon = (type: NotificationType): string => {
       return "⚠️";
     case "REQUEST_FULFILLED":
       return "🎉";
+    case "REQUEST_FOLLOW_UP":
+      return "💬";
     case "ACCOUNT_SECURITY":
       return "🔒";
     case "PLATFORM_ANNOUNCEMENT":
@@ -57,6 +64,8 @@ const getNotificationTargetRoute = (notification: NotificationRecord): string =>
     case "REQUEST_REJECTED":
     case "REQUEST_CANCELLED":
     case "REQUEST_FULFILLED":
+    case "REQUEST_EXPIRED":
+    case "REQUEST_FOLLOW_UP":
       return "/my-requests";
     case "ACCOUNT_SECURITY":
       return "/profile";
@@ -119,7 +128,7 @@ export default function NotificationsScreen() {
         <View className="flex-1 pr-2">
           <View className="flex-row items-center justify-between">
             <Text
-              className={`text-base font-semibold ${
+              className={`mr-2 flex-1 text-base font-semibold ${
                 item.isRead ? "text-gray-900" : "text-[#B42335]"
               }`}
             >
@@ -131,7 +140,7 @@ export default function NotificationsScreen() {
           </View>
 
           <Text className="mt-1 text-sm leading-5 text-gray-600">
-            {item.message}
+            {formatMessage(item.message)}
           </Text>
 
           <View className="mt-2.5 flex-row items-center justify-between">
@@ -210,10 +219,7 @@ export default function NotificationsScreen() {
       {/* Body */}
       {isLoading && notifications.length === 0 ? (
         <View className="flex-1 items-center justify-center">
-          <ActivityIndicator size="large" color="#B42335" />
-          <Text className="mt-3 text-sm text-gray-500">
-            Loading notifications...
-          </Text>
+          <BloodLoader message="Loading notifications..." />
         </View>
       ) : (
         <FlatList

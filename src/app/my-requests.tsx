@@ -1,5 +1,6 @@
 import { isAxiosError } from "axios";
 import { useEffect, useState } from "react";
+import { useRouter } from "expo-router";
 import {
   Alert,
   Linking,
@@ -12,18 +13,24 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   cancelEmergencyBroadcast,
-  getMyBroadcasts,
+  closeEmergencyBroadcast,
   getSentDonationRequests,
+  setBroadcastOutcome,
+  setRequestOutcome,
 } from "@/api/donationRequests";
 import type {
   BroadcastStatus,
   DonationRequestStatus,
   EmergencyBroadcastRecord,
+  RequestOutcome,
+  SentDonationRequest,
   UrgencyLevel,
 } from "@/api/donationRequests";
+import FollowUpCard from "@/components/FollowUpCard";
 import { getBloodGroupLabel } from "@/constants/bloodGroups";
-import { useNotifications } from "@/context/NotificationContext";
-import { formatBroadcastWaveStatus } from "@/lib/broadcastFormat";
+import BloodLoader from "@/components/BloodLoader";
+import { useMyBroadcasts } from "@/hooks/use-my-broadcasts";
+import { formatBroadcastStatus } from "@/lib/broadcastFormat";
 import { queryKeys } from "@/lib/query-keys";
 
 const getErrorMessage = (error: unknown): string => {
@@ -45,6 +52,8 @@ const getStatusStyle = (status: DonationRequestStatus) => {
     case "REJECTED":
     case "CANCELLED":
       return { badge: "bg-red-50", text: "text-error" };
+    case "EXPIRED":
+      return { badge: "bg-gray-100", text: "text-muted" };
   }
 };
 
@@ -125,15 +134,36 @@ const getBroadcastStatusStyle = (status: BroadcastStatus) => {
     case "CANCELLED":
     case "EXHAUSTED":
       return { badge: "bg-amber-50", text: "text-warning" };
+    case "EXPIRED":
+      return { badge: "bg-gray-100", text: "text-muted" };
   }
+};
+
+const REQUEST_STATUS_LABELS: Record<DonationRequestStatus, string> = {
+  PENDING: "Waiting",
+  ACCEPTED: "Accepted",
+  REJECTED: "Declined",
+  CANCELLED: "Cancelled",
+  EXPIRED: "No reply",
+};
+
+const BROADCAST_STATUS_LABELS: Record<BroadcastStatus, string> = {
+  PENDING: "Searching",
+  ACCEPTED: "Donor found",
+  CANCELLED: "Cancelled",
+  EXHAUSTED: "Waiting for donors",
+  EXPIRED: "Closed",
 };
 
 export default function MyRequestsScreen() {
   const queryClient = useQueryClient();
-  const { latestBroadcastUpdate } = useNotifications();
+  const router = useRouter();
   const [cancellingBroadcastId, setCancellingBroadcastId] = useState<
     number | null
   >(null);
+  const [closingBroadcastId, setClosingBroadcastId] = useState<number | null>(
+    null,
+  );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const {
     data: requests = [],
@@ -146,27 +176,13 @@ export default function MyRequestsScreen() {
     queryKey: queryKeys.sentRequests,
     queryFn: ({ signal }) => getSentDonationRequests(signal),
   });
-  const broadcastsQuery = useQuery({
-    queryKey: queryKeys.myBroadcasts,
-    queryFn: ({ signal }) => getMyBroadcasts(signal),
-  });
+  const broadcastsQuery = useMyBroadcasts();
   const broadcasts = broadcastsQuery.data ?? [];
   const refreshing = (isRefetching || broadcastsQuery.isRefetching) && !isPending;
   const isFetching = isPending || isRefetching || broadcastsQuery.isPending || broadcastsQuery.isRefetching;
   const error = queryError || broadcastsQuery.error
     ? getErrorMessage(queryError ?? broadcastsQuery.error)
     : null;
-
-  useEffect(() => {
-    if (!latestBroadcastUpdate) return;
-    queryClient.setQueryData<EmergencyBroadcastRecord[]>(queryKeys.myBroadcasts, (prev = []) => {
-      const exists = prev.some((b) => b.id === latestBroadcastUpdate.id);
-      if (!exists) return [latestBroadcastUpdate, ...prev];
-      return prev.map((b) =>
-        b.id === latestBroadcastUpdate.id ? latestBroadcastUpdate : b,
-      );
-    });
-  }, [latestBroadcastUpdate, queryClient]);
 
   const hasPendingBroadcast = broadcasts.some((b) => b.status === "PENDING");
   useEffect(() => {
@@ -187,10 +203,66 @@ export default function MyRequestsScreen() {
         prev.map((b) => (b.id === cancelled.id ? cancelled : b)),
       );
     } catch (cancelErr) {
-      Alert.alert("Unable to Cancel Broadcast", getErrorMessage(cancelErr));
+      Alert.alert("Unable to cancel request", getErrorMessage(cancelErr));
     } finally {
       setCancellingBroadcastId(null);
     }
+  };
+
+  const answerBroadcastFollowUp = async (id: number, outcome: RequestOutcome) => {
+    const updated = await setBroadcastOutcome(id, outcome);
+    queryClient.setQueryData<EmergencyBroadcastRecord[]>(queryKeys.myBroadcasts, (prev = []) =>
+      prev.map((b) => (b.id === updated.id ? updated : b)),
+    );
+  };
+
+  const answerRequestFollowUp = async (id: number, outcome: RequestOutcome) => {
+    await setRequestOutcome(id, outcome);
+    queryClient.setQueryData<SentDonationRequest[]>(queryKeys.sentRequests, (prev = []) =>
+      prev.map((r) => (r.id === id ? { ...r, outcome } : r)),
+    );
+  };
+
+  const confirmCancelBroadcast = (id: number) => {
+    if (cancellingBroadcastId !== null) return;
+    Alert.alert(
+      "Cancel this request?",
+      "Donors will no longer be able to accept it.",
+      [
+        { text: "Keep request", style: "cancel" },
+        {
+          text: "Yes, cancel",
+          style: "destructive",
+          onPress: () => void handleCancelBroadcast(id),
+        },
+      ],
+    );
+  };
+
+  const closeBroadcast = async (id: number) => {
+    setClosingBroadcastId(id);
+    try {
+      const closed = await closeEmergencyBroadcast(id);
+      queryClient.setQueryData<EmergencyBroadcastRecord[]>(queryKeys.myBroadcasts, (prev = []) =>
+        prev.map((b) => (b.id === closed.id ? closed : b)),
+      );
+    } catch (closeErr) {
+      Alert.alert("Unable to Close Request", getErrorMessage(closeErr));
+    } finally {
+      setClosingBroadcastId(null);
+    }
+  };
+
+  const confirmCloseBroadcast = (id: number) => {
+    if (closingBroadcastId !== null) return;
+    Alert.alert(
+      "Close this request?",
+      "Only do this once a donor has confirmed they are coming. Donors who haven't answered yet will be told you found someone.",
+      [
+        { text: "Not yet", style: "cancel" },
+        { text: "Close request", onPress: () => void closeBroadcast(id) },
+      ],
+    );
   };
 
   const refreshRequests = () => {
@@ -228,9 +300,11 @@ export default function MyRequestsScreen() {
       </View>
 
       {isFetching && requests.length === 0 && broadcasts.length === 0 && (
-        <Text className="py-6 text-center text-muted">
-          {isFetched ? "Refreshing requests..." : "Loading your requests..."}
-        </Text>
+        <View className="py-14">
+          <BloodLoader
+            message={isFetched ? "Refreshing requests..." : "Loading your requests..."}
+          />
+        </View>
       )}
 
       {!isFetching && error && (
@@ -261,15 +335,18 @@ export default function MyRequestsScreen() {
       {broadcasts.length > 0 && (
         <View className="mb-6">
           <Text className="mb-3 text-lg font-bold text-text">
-            Emergency Broadcasts
+            Emergency requests
           </Text>
           {broadcasts.map((broadcast) => {
             const statusStyle = getBroadcastStatusStyle(broadcast.status);
             const urgencyStyle = getUrgencyStyle(broadcast.urgency);
-            const waveStatusText = formatBroadcastWaveStatus(broadcast, nowMs);
-            const acceptedDonor = broadcast.acceptedDonor;
-            const acceptedPhone =
-              broadcast.status === "ACCEPTED" ? acceptedDonor?.phone : null;
+            const statusText = formatBroadcastStatus(broadcast, nowMs);
+            const acceptedDonors =
+              broadcast.status === "ACCEPTED"
+                ? (broadcast.acceptedDonors ??
+                  (broadcast.acceptedDonor ? [broadcast.acceptedDonor] : []))
+                : [];
+            const pendingCount = broadcast.pendingCount ?? 0;
             const hasHospital = Boolean(
               broadcast.hospitalName || broadcast.hospitalCity,
             );
@@ -282,13 +359,13 @@ export default function MyRequestsScreen() {
                 <View className="mb-3 flex-row items-start justify-between">
                   <View className="mr-3 flex-1">
                     <Text className="text-lg font-bold text-text">
-                      Emergency Broadcast #{broadcast.id}
+                      Emergency request
                     </Text>
                     <Text className="mt-1 text-sm font-medium text-primary">
-                      {waveStatusText}
+                      {statusText}
                     </Text>
                   </View>
-                  <View className="flex-row items-center gap-1.5">
+                  <View className="items-end gap-1.5">
                     <View
                       className={`rounded-full px-2.5 py-1 ${urgencyStyle.badge}`}
                     >
@@ -300,7 +377,7 @@ export default function MyRequestsScreen() {
                       className={`rounded-full px-3 py-1.5 ${statusStyle.badge}`}
                     >
                       <Text className={`text-xs font-bold ${statusStyle.text}`}>
-                        {broadcast.status}
+                        {BROADCAST_STATUS_LABELS[broadcast.status]}
                       </Text>
                     </View>
                   </View>
@@ -314,9 +391,9 @@ export default function MyRequestsScreen() {
                     </Text>
                   </View>
                   <View className="items-end">
-                    <Text className="text-xs text-muted">Active Wave</Text>
+                    <Text className="text-xs text-muted">Donors alerted</Text>
                     <Text className="mt-1 text-base font-bold text-text">
-                      Wave {broadcast.currentWave} ({broadcast.notifiedCount} notified)
+                      {broadcast.notifiedCount}
                     </Text>
                   </View>
                 </View>
@@ -342,51 +419,102 @@ export default function MyRequestsScreen() {
                 {broadcast.status === "PENDING" ? (
                   <Pressable
                     accessibilityRole="button"
+                    className="mt-4 h-11 items-center justify-center rounded-xl bg-primary active:opacity-85"
+                    onPress={() =>
+                      router.push({
+                        pathname: "/broadcast-live",
+                        params: { id: String(broadcast.id) },
+                      })
+                    }
+                  >
+                    <Text className="font-bold text-white">View live search</Text>
+                  </Pressable>
+                ) : null}
+
+                {broadcast.status === "PENDING" ||
+                broadcast.status === "EXHAUSTED" ? (
+                  <Pressable
+                    accessibilityRole="button"
                     className="mt-4 h-11 items-center justify-center rounded-xl border border-red-200 bg-red-50 active:opacity-80"
-                    onPress={() => void handleCancelBroadcast(broadcast.id)}
+                    onPress={() => confirmCancelBroadcast(broadcast.id)}
                     disabled={cancellingBroadcastId === broadcast.id}
                   >
                     <Text className="font-bold text-red-700">
                       {cancellingBroadcastId === broadcast.id
                         ? "Cancelling..."
-                        : "Cancel Broadcast"}
+                        : "Cancel request"}
                     </Text>
                   </Pressable>
                 ) : null}
 
-                {broadcast.status === "ACCEPTED" && acceptedDonor ? (
-                  <View className="mt-4 rounded-xl border border-green-200 bg-green-50/70 p-3.5">
-                    <Text className="text-xs font-semibold uppercase tracking-wider text-green-800">
-                      Accepted Donor · {acceptedDonor.name}
+                {acceptedDonors.map((donor) => {
+                  const phone = donor.phone;
+                  return (
+                    <View
+                      key={donor.id}
+                      className="mt-4 rounded-xl border border-green-200 bg-green-50/70 p-3.5"
+                    >
+                      <Text className="text-xs font-semibold uppercase tracking-wider text-green-800">
+                        Accepted Donor · {donor.name}
+                      </Text>
+                      {phone ? (
+                        <>
+                          <Text className="mt-1 text-base font-bold text-text">
+                            {phone}
+                          </Text>
+                          <View className="mt-3 flex-row gap-2.5">
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`Call ${donor.name}`}
+                              className="flex-1 flex-row items-center justify-center rounded-xl bg-primary py-2.5 active:opacity-80"
+                              onPress={() => void handleCall(phone)}
+                            >
+                              <Text className="font-bold text-white">📞 Call</Text>
+                            </Pressable>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`WhatsApp ${donor.name}`}
+                              className="flex-1 flex-row items-center justify-center rounded-xl bg-[#25D366] py-2.5 active:opacity-80"
+                              onPress={() => void handleWhatsApp(phone)}
+                            >
+                              <Text className="font-bold text-white">
+                                💬 WhatsApp
+                              </Text>
+                            </Pressable>
+                          </View>
+                        </>
+                      ) : null}
+                    </View>
+                  );
+                })}
+
+                {broadcast.status === "ACCEPTED" && pendingCount > 0 ? (
+                  <View className="mt-4">
+                    <Text className="text-sm leading-5 text-muted">
+                      {pendingCount} more {pendingCount === 1 ? "donor" : "donors"} can
+                      still accept. Close the request once a donor has confirmed.
                     </Text>
-                    {acceptedPhone ? (
-                      <>
-                        <Text className="mt-1 text-base font-bold text-text">
-                          {acceptedPhone}
-                        </Text>
-                        <View className="mt-3 flex-row gap-2.5">
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={`Call ${acceptedDonor.name}`}
-                            className="flex-1 flex-row items-center justify-center rounded-xl bg-primary py-2.5 active:opacity-80"
-                            onPress={() => void handleCall(acceptedPhone)}
-                          >
-                            <Text className="font-bold text-white">📞 Call</Text>
-                          </Pressable>
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={`WhatsApp ${acceptedDonor.name}`}
-                            className="flex-1 flex-row items-center justify-center rounded-xl bg-[#25D366] py-2.5 active:opacity-80"
-                            onPress={() => void handleWhatsApp(acceptedPhone)}
-                          >
-                            <Text className="font-bold text-white">
-                              💬 WhatsApp
-                            </Text>
-                          </Pressable>
-                        </View>
-                      </>
-                    ) : null}
+                    <Pressable
+                      accessibilityRole="button"
+                      className="mt-3 h-11 items-center justify-center rounded-xl border border-green-300 bg-white active:opacity-80"
+                      onPress={() => confirmCloseBroadcast(broadcast.id)}
+                      disabled={closingBroadcastId !== null}
+                    >
+                      <Text className="font-bold text-green-800">
+                        {closingBroadcastId === broadcast.id
+                          ? "Closing..."
+                          : "Donor confirmed, close request"}
+                      </Text>
+                    </Pressable>
                   </View>
+                ) : null}
+
+                {broadcast.status === "ACCEPTED" || broadcast.status === "EXHAUSTED" ? (
+                  <FollowUpCard
+                    outcome={broadcast.outcome}
+                    stopsSearch={broadcast.status === "EXHAUSTED" || pendingCount > 0}
+                    onAnswer={(outcome) => answerBroadcastFollowUp(broadcast.id, outcome)}
+                  />
                 ) : null}
               </View>
             );
@@ -429,7 +557,7 @@ export default function MyRequestsScreen() {
                 </View>
                 <View className={`rounded-full px-3 py-1.5 ${statusStyle.badge}`}>
                   <Text className={`text-xs font-bold ${statusStyle.text}`}>
-                    {request.status}
+                    {REQUEST_STATUS_LABELS[request.status]}
                   </Text>
                 </View>
               </View>
@@ -497,6 +625,13 @@ export default function MyRequestsScreen() {
                   </Pressable>
                 </View>
               </View>
+            ) : null}
+
+            {isAccepted ? (
+              <FollowUpCard
+                outcome={request.outcome}
+                onAnswer={(outcome) => answerRequestFollowUp(request.id, outcome)}
+              />
             ) : null}
           </View>
         );

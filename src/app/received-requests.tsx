@@ -12,6 +12,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getReceivedDonationRequests,
+  markDonated,
   updateDonationRequestStatus,
 } from "@/api/donationRequests";
 import type {
@@ -20,6 +21,8 @@ import type {
   ReceivedDonationRequest,
   UrgencyLevel,
 } from "@/api/donationRequests";
+import BloodLoader from "@/components/BloodLoader";
+import ReportSheet from "@/components/ReportSheet";
 import { getBloodGroupLabel } from "@/constants/bloodGroups";
 import { queryKeys } from "@/lib/query-keys";
 
@@ -57,7 +60,17 @@ const getStatusStyle = (status: DonationRequestStatus) => {
     case "REJECTED":
     case "CANCELLED":
       return { badge: "bg-red-50", text: "text-error" };
+    case "EXPIRED":
+      return { badge: "bg-gray-100", text: "text-muted" };
   }
+};
+
+const STATUS_LABELS: Record<DonationRequestStatus, string> = {
+  PENDING: "Waiting",
+  ACCEPTED: "Accepted",
+  REJECTED: "Declined",
+  CANCELLED: "Cancelled",
+  EXPIRED: "Expired",
 };
 
 const getUrgencyStyle = (urgency?: UrgencyLevel) => {
@@ -140,6 +153,11 @@ export default function ReceivedRequestsScreen() {
     Record<number, ActionFeedback | undefined>
   >({});
 
+  const [reporting, setReporting] = useState<{ id: number; name: string } | null>(
+    null,
+  );
+  const [reportedIds, setReportedIds] = useState<number[]>([]);
+
   const {
     data: requests = [],
     isPending,
@@ -197,6 +215,37 @@ export default function ReceivedRequestsScreen() {
     },
   });
 
+  const [markingDonatedId, setMarkingDonatedId] = useState<number | null>(null);
+
+  const confirmDonated = (request: ReceivedDonationRequest) => {
+    Alert.alert(
+      "Did you give blood?",
+      "Thank you! We won't send you requests for the next 3 months while your body recovers.",
+      [
+        { text: "Not yet", style: "cancel" },
+        {
+          text: "Yes, I gave blood",
+          onPress: async () => {
+            setMarkingDonatedId(request.id);
+            try {
+              const { donatedAt } = await markDonated(request.id);
+              queryClient.setQueryData<ReceivedDonationRequest[]>(
+                queryKeys.receivedRequests,
+                (current = []) =>
+                  current.map((item) => (item.id === request.id ? { ...item, donatedAt } : item)),
+              );
+              void queryClient.invalidateQueries({ queryKey: queryKeys.profile });
+            } catch (error) {
+              Alert.alert("Couldn't save", getActionErrorMessage(error));
+            } finally {
+              setMarkingDonatedId(null);
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const refreshing = isRefetching && !isPending;
   const isFetching = isPending || isRefetching;
   const loadError = queryError ? getErrorMessage(queryError) : null;
@@ -245,9 +294,13 @@ export default function ReceivedRequestsScreen() {
       </View>
 
       {isFetching && requests.length === 0 && (
-        <Text className="py-6 text-center text-muted">
-          {isFetched ? "Refreshing requests..." : "Loading received requests..."}
-        </Text>
+        <View className="py-14">
+          <BloodLoader
+            message={
+              isFetched ? "Refreshing requests..." : "Loading received requests..."
+            }
+          />
+        </View>
       )}
 
       {!isFetching && loadError && (
@@ -282,8 +335,7 @@ export default function ReceivedRequestsScreen() {
         const hasHospitalDetails = Boolean(
           request.hospitalName || request.hospitalCity,
         );
-        const requesterName =
-          request.requester?.name ?? `Requester #${request.requesterId}`;
+        const requesterName = request.requester?.name ?? "This person";
         const location = [request.requester?.city, request.requester?.state]
           .map((part) => part?.trim())
           .filter((part): part is string => Boolean(part))
@@ -317,7 +369,7 @@ export default function ReceivedRequestsScreen() {
                   className={`rounded-full px-3 py-1.5 ${statusStyle.badge}`}
                 >
                   <Text className={`text-xs font-bold ${statusStyle.text}`}>
-                    {request.status}
+                    {STATUS_LABELS[request.status]}
                   </Text>
                 </View>
               </View>
@@ -387,6 +439,27 @@ export default function ReceivedRequestsScreen() {
               </View>
             ) : null}
 
+            {isAccepted ? (
+              request.donatedAt ? (
+                <View className="mb-4 rounded-xl bg-green-50 p-3">
+                  <Text className="text-sm font-medium text-success">
+                    ✓ You gave blood. Thank you for saving a life! 🙏
+                  </Text>
+                </View>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  className="mb-4 h-11 items-center justify-center rounded-xl border border-green-700 bg-white active:opacity-80"
+                  onPress={() => confirmDonated(request)}
+                  disabled={markingDonatedId !== null}
+                >
+                  <Text className="font-bold text-green-800">
+                    {markingDonatedId === request.id ? "Saving..." : "I gave blood"}
+                  </Text>
+                </Pressable>
+              )
+            ) : null}
+
             {feedback && (
               <View
                 className={`mb-4 rounded-xl p-3 ${feedback.kind === "success" ? "bg-green-50" : "bg-red-50"}`}
@@ -425,9 +498,39 @@ export default function ReceivedRequestsScreen() {
                 </Pressable>
               </View>
             )}
+
+            {reportedIds.includes(request.id) ? (
+              <Text className="mt-3 text-center text-sm text-muted">
+                Reported. You won&apos;t get requests from this person again.
+              </Text>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Report ${requesterName}`}
+                className="mt-2 items-center py-2"
+                onPress={() => setReporting({ id: request.id, name: requesterName })}
+                disabled={updatingRequestId !== null}
+              >
+                <Text className="text-sm font-semibold text-muted underline">
+                  Report a problem
+                </Text>
+              </Pressable>
+            )}
           </View>
         );
       })}
+
+      <ReportSheet
+        requestId={reporting?.id ?? null}
+        personName={reporting?.name ?? "This person"}
+        onClose={() => setReporting(null)}
+        onReported={(id, message) => {
+          setReporting(null);
+          setReportedIds((current) => [...current, id]);
+          Alert.alert("Report sent", message);
+          void queryClient.invalidateQueries({ queryKey: queryKeys.receivedRequests });
+        }}
+      />
     </ScrollView>
   );
 }
