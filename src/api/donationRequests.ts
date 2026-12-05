@@ -5,7 +5,8 @@ export type DonationRequestStatus =
   | "PENDING"
   | "ACCEPTED"
   | "REJECTED"
-  | "CANCELLED";
+  | "CANCELLED"
+  | "EXPIRED";
 
 export type UrgencyLevel = "CRITICAL" | "WITHIN_24H" | "SCHEDULED";
 
@@ -13,7 +14,13 @@ export type BroadcastStatus =
   | "PENDING"
   | "ACCEPTED"
   | "CANCELLED"
-  | "EXHAUSTED";
+  | "EXHAUSTED"
+  | "EXPIRED";
+
+/** The requester's answer to "Did you get blood?". */
+export type RequestOutcome = "GOT_BLOOD" | "STILL_NEEDED" | "NOT_NEEDED";
+
+export type ReportReason = "FAKE_REQUEST" | "ABUSIVE" | "ASKED_FOR_MONEY" | "OTHER";
 
 export type CounterpartyUser = {
   id: number;
@@ -33,6 +40,8 @@ export type ReceivedDonationRequest = {
   hospitalName?: string | null;
   hospitalCity?: string | null;
   urgency?: UrgencyLevel;
+  /** Set when the donor confirmed they gave blood. */
+  donatedAt?: string | null;
   createdAt: string;
   updatedAt: string;
   requester?: CounterpartyUser | null;
@@ -47,6 +56,7 @@ export type SentDonationRequest = {
   hospitalName?: string | null;
   hospitalCity?: string | null;
   urgency?: UrgencyLevel;
+  outcome?: RequestOutcome | null;
   createdAt: string;
   updatedAt: string;
   donor?: CounterpartyUser | null;
@@ -78,9 +88,16 @@ export type EmergencyBroadcastRecord = {
   notifiedDonorIds: number[];
   notifiedCount: number;
   lastWaveNotifiedCount?: number;
+  /** Distance to the farthest alerted donor. Missing when locations are unknown. */
+  radiusKm?: number | null;
   nextWaveAt: string | null;
   acceptedDonorId?: number | null;
   acceptedDonor?: CounterpartyUser | null;
+  /** Every donor who accepted, first to accept first. */
+  acceptedDonors?: CounterpartyUser[];
+  /** Requests still waiting for an answer after a donor accepted. */
+  pendingCount?: number;
+  outcome?: RequestOutcome | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -190,6 +207,59 @@ export const cancelEmergencyBroadcast = async (
 ): Promise<EmergencyBroadcastRecord> => {
   const response = await apiClient.patch<EmergencyBroadcastRecord>(
     `/api/donation-requests/broadcast/${id}/cancel`,
+  );
+
+  return response.data;
+};
+
+export const closeEmergencyBroadcast = async (
+  id: number,
+): Promise<EmergencyBroadcastRecord> => {
+  const response = await apiClient.patch<EmergencyBroadcastRecord>(
+    `/api/donation-requests/broadcast/${id}/close`,
+  );
+
+  return response.data;
+};
+
+export const setBroadcastOutcome = async (
+  id: number,
+  outcome: RequestOutcome,
+): Promise<EmergencyBroadcastRecord> => {
+  const response = await apiClient.patch<EmergencyBroadcastRecord>(
+    `/api/donation-requests/broadcast/${id}/outcome`,
+    { outcome },
+  );
+
+  return response.data;
+};
+
+export const setRequestOutcome = async (
+  id: number,
+  outcome: RequestOutcome,
+): Promise<void> => {
+  await apiClient.patch(`/api/donation-requests/${id}/outcome`, { outcome });
+};
+
+/** Reports the other person on a request. They can no longer send requests to the reporter. */
+export const reportRequest = async (
+  requestId: number,
+  reason: ReportReason,
+): Promise<{ message: string }> => {
+  const response = await apiClient.post<{ message: string }>("/api/reports", {
+    requestId,
+    reason,
+  });
+
+  return response.data;
+};
+
+/** Donor confirms they gave blood for a request they accepted. */
+export const markDonated = async (
+  requestId: number,
+): Promise<{ id: number; donatedAt: string }> => {
+  const response = await apiClient.patch<{ id: number; donatedAt: string }>(
+    `/api/donation-requests/${requestId}/donated`,
   );
 
   return response.data;

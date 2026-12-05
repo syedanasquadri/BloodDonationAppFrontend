@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getDonors } from "@/api/donors";
 import DonorCard from "@/components/DonorCard";
 import DonationRequestSheet from "@/components/DonationRequestSheet";
-import RadarSearch from "@/components/RadarSearch";
+import BloodLoader from "@/components/BloodLoader";
 import Toast from "@/components/Toast";
 import type { DonorSearchResult } from "@/types/donorTypes";
 import {
@@ -51,8 +51,18 @@ const getRequestErrorMessage = (error: unknown): string => {
 export default function Donors() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { bloodGroup: bloodGroupParam } = useLocalSearchParams<{
+  const {
+    bloodGroup: bloodGroupParam,
+    locationSource,
+    lat: latParam,
+    lng: lngParam,
+    place,
+  } = useLocalSearchParams<{
     bloodGroup?: string | string[];
+    locationSource?: string;
+    lat?: string;
+    lng?: string;
+    place?: string;
   }>();
   const bloodGroup = Array.isArray(bloodGroupParam)
     ? bloodGroupParam[0]
@@ -70,7 +80,15 @@ export default function Donors() {
   const [userCoords, setUserCoords] = useState<{
     lat?: number;
     lng?: number;
-  } | null>(null);
+  } | null>(() => {
+    // Use exactly the location the user saw on the Find Blood screen.
+    if (!locationSource) return null;
+    const lat = Number(latParam);
+    const lng = Number(lngParam);
+    return latParam && lngParam && Number.isFinite(lat) && Number.isFinite(lng)
+      ? { lat, lng }
+      : {};
+  });
 
   const [selectedDonor, setSelectedDonor] = useState<DonorSearchResult | null>(
     null,
@@ -86,8 +104,9 @@ export default function Donors() {
   const [requestStatus, setRequestStatus] = useState<"idle" | "sending" | "error">("idle");
   const requestInFlight = useRef(false);
 
-  // Silently resolve user GPS coordinates once on mount (falling back to AuthContext saved coordinates)
+  // Opened without a chosen location: use GPS, then the coordinates saved in the profile
   useEffect(() => {
+    if (locationSource) return;
     let active = true;
 
     const resolveCoordinates = async () => {
@@ -111,7 +130,7 @@ export default function Donors() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [locationSource]);
 
   const donorFilters = {
     bloodGroup: validBloodGroup ?? ("O_POSITIVE" as BloodGroup),
@@ -177,9 +196,19 @@ export default function Donors() {
         setActiveBroadcast(created);
         setBroadcastSheetOpen(false);
         setRequestStatus("idle");
-        setSuccessMessage(
-          `Wave ${created.currentWave}: Notified ${created.notifiedCount} nearest donors.`,
+        // Show the new broadcast straight away, then refresh the full list.
+        queryClient.setQueryData<EmergencyBroadcastRecord[]>(
+          queryKeys.myBroadcasts,
+          (previous = []) => [
+            created,
+            ...previous.filter((broadcast) => broadcast.id !== created.id),
+          ],
         );
+        void queryClient.invalidateQueries({ queryKey: queryKeys.myBroadcasts });
+        router.push({
+          pathname: "/broadcast-live",
+          params: { id: String(created.id) },
+        });
       } catch (requestFailure) {
         setRequestError(getRequestErrorMessage(requestFailure));
         setRequestStatus("error");
@@ -219,16 +248,33 @@ export default function Donors() {
         keyboardShouldPersistTaps="handled"
       >
         <Text className="text-3xl font-bold text-text">Available Donors</Text>
-        <Text className="mb-4 mt-2 text-base text-muted">
+        <Text className="mt-2 text-base text-muted">
           Compatible donors for {bloodGroupLabel}
         </Text>
+        {locationSource ? (
+          <View className="mt-1 flex-row items-center">
+            <Text className="flex-shrink text-sm text-muted" numberOfLines={1}>
+              {place ? `📍 Near ${place}` : "📍 Not sorted by distance"}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Change search location"
+              hitSlop={10}
+              className="ml-2"
+              onPress={() => router.back()}
+            >
+              <Text className="text-sm font-bold text-primary">Change</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        <View className="h-4" />
         {validBloodGroup && (
           <View className="mb-6 rounded-2xl border border-red-200 bg-red-50/70 p-4">
             <Text className="text-xs font-bold uppercase tracking-wider text-red-700">
               Urgent Need?
             </Text>
             <Text className="mt-1 text-sm leading-5 text-text">
-              Alert the 10 nearest compatible donors at once and automatically expand every 5 minutes until accepted.
+              Alert the 10 nearest matching donors at once. If nobody accepts, we alert 10 more every 5 minutes.
             </Text>
             <Pressable
               accessibilityRole="button"
@@ -242,23 +288,32 @@ export default function Donors() {
               }}
             >
               <Text className="font-bold text-white">
-                Emergency Broadcast (10 Nearest Donors)
+                Alert 10 nearest donors
               </Text>
             </Pressable>
             {activeBroadcast && (
               <Pressable
                 accessibilityRole="button"
                 className="mt-2.5 items-center py-1"
-                onPress={() => router.push("/my-requests")}
+                onPress={() =>
+                  router.push({
+                    pathname: "/broadcast-live",
+                    params: { id: String(activeBroadcast.id) },
+                  })
+                }
               >
                 <Text className="text-xs font-semibold text-primary">
-                  Wave {activeBroadcast.currentWave} active · Track live status in My Requests →
+                  View your live search →
                 </Text>
               </Pressable>
             )}
           </View>
         )}
-        {isLoading && <RadarSearch />}
+        {isLoading && (
+          <View className="py-14">
+            <BloodLoader message="Finding compatible donors..." />
+          </View>
+        )}
 
         {!isLoading && visibleError && (
           <View className="items-center">
