@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Keyboard, Pressable, Text, TextInput, View } from "react-native";
 import { useDebounce } from "@/hooks/use-debounce";
-import { searchNearbyHospitals, type HospitalResult } from "@/lib/hospitals";
+import {
+  MAX_SUGGESTIONS,
+  searchHospitals,
+  type HospitalResult,
+} from "@/lib/hospitals";
+
+const MIN_QUERY_LENGTH = 3;
+// Leaves time for a tap on a suggestion to register before the list closes.
+const BLUR_DELAY_MS = 200;
 
 export interface HospitalAutocompleteProps {
   coords: { lat: number; lon: number } | null;
@@ -12,9 +20,15 @@ export interface HospitalAutocompleteProps {
   cityError?: string | null;
   onBlurName?: () => void;
   onBlurCity?: () => void;
+  /** Called when either field is tapped, so the form can scroll it into view. */
+  onFieldFocus?: () => void;
   editable?: boolean;
 }
 
+/**
+ * A normal text field that also suggests hospitals. Any name can be typed, so
+ * nothing is shown when there are no suggestions or the search fails.
+ */
 export default function HospitalAutocomplete({
   coords,
   name,
@@ -24,116 +38,71 @@ export default function HospitalAutocomplete({
   cityError,
   onBlurName,
   onBlurCity,
+  onFieldFocus,
   editable = true,
 }: HospitalAutocompleteProps) {
-  const debouncedName = useDebounce(name, 400);
+  const debouncedName = useDebounce(name, 600);
 
   const [results, setResults] = useState<HospitalResult[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [hasSearched, setHasSearched] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [manualMode, setManualMode] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [selected, setSelected] = useState(false);
+  const filledCityRef = useRef<string | null>(null);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const abortControllerRef = useRef<AbortController | null>(null);
-  const requestSeqRef = useRef(0);
+  useEffect(() => () => clearTimeout(blurTimerRef.current), []);
 
+  const lat = coords?.lat;
+  const lon = coords?.lon;
   useEffect(() => {
-    if (name.length === 0) {
-      abortControllerRef.current?.abort();
-      setResults([]);
-      setSearching(false);
-      setHasSearched(false);
-      setSearchError(null);
-      setDropdownOpen(false);
-      setManualMode(false);
-      setSelected(false);
-    }
-  }, [name]);
-
-  useEffect(() => {
-    return () => {
-      abortControllerRef.current?.abort();
-    };
-  }, []);
-
-  useEffect(() => {
-    const trimmed = debouncedName.trim();
-
-    if (selected || manualMode || !coords || trimmed.length < 2) {
-      abortControllerRef.current?.abort();
-      setSearching(false);
-      if (trimmed.length < 2) {
-        setDropdownOpen(false);
-        setResults([]);
-        setHasSearched(false);
-        setSearchError(null);
-      }
+    const query = debouncedName.trim();
+    // Wait until typing has paused.
+    if (selected || debouncedName !== name || query.length < MIN_QUERY_LENGTH) {
       return;
     }
 
-    abortControllerRef.current?.abort();
     const controller = new AbortController();
-    abortControllerRef.current = controller;
-    const reqId = ++requestSeqRef.current;
-
-    setSearching(true);
-    setHasSearched(false);
-    setSearchError(null);
-    setDropdownOpen(true);
-
-    searchNearbyHospitals(trimmed, coords.lat, coords.lon, controller.signal)
+    const searchCoords =
+      lat !== undefined && lon !== undefined ? { lat, lon } : null;
+    searchHospitals(query, searchCoords, controller.signal)
       .then((items) => {
-        if (controller.signal.aborted || reqId !== requestSeqRef.current) {
-          return;
-        }
-        setResults(items);
-        setHasSearched(true);
-        setSearching(false);
+        if (!controller.signal.aborted) setResults(items);
       })
-      .catch((err: unknown) => {
-        const isAbort =
-          err instanceof Error && err.name === "AbortError";
-        if (
-          isAbort ||
-          controller.signal.aborted ||
-          reqId !== requestSeqRef.current
-        ) {
-          return;
-        }
-        setResults([]);
-        setHasSearched(true);
-        setSearching(false);
-        setSearchError(
-          "Could not load nearby hospitals. You can enter details manually.",
-        );
+      .catch(() => {
+        if (!controller.signal.aborted) setResults([]);
       });
-  }, [debouncedName, coords, manualMode, selected]);
+
+    return () => controller.abort();
+  }, [debouncedName, name, lat, lon, selected]);
+
+  const suggestions =
+    focused && !selected && name.trim().length >= MIN_QUERY_LENGTH
+      ? results.slice(0, MAX_SUGGESTIONS)
+      : [];
 
   const handleNameChange = (text: string) => {
     setSelected(false);
-    setManualMode(false);
-    onChange({ name: text, city });
+    // Starting again with another hospital: drop the city filled in for the last one.
+    const startingOver = text.trim() === "" && city === filledCityRef.current;
+    onChange({ name: text, city: startingOver ? "" : city });
+  };
+
+  const handleFocus = () => {
+    clearTimeout(blurTimerRef.current);
+    setFocused(true);
+    onFieldFocus?.();
+  };
+
+  const handleBlur = () => {
+    blurTimerRef.current = setTimeout(() => setFocused(false), BLUR_DELAY_MS);
+    onBlurName?.();
   };
 
   const handleSelectHospital = (hospital: HospitalResult) => {
-    abortControllerRef.current?.abort();
     setSelected(true);
-    setDropdownOpen(false);
     setResults([]);
-    setHasSearched(false);
-    setSearchError(null);
-    onChange({ name: hospital.name, city: hospital.city });
+    filledCityRef.current = hospital.city || null;
+    onChange({ name: hospital.name, city: hospital.city || city });
     Keyboard.dismiss();
-  };
-
-  const handleEnterManually = () => {
-    abortControllerRef.current?.abort();
-    setManualMode(true);
-    setDropdownOpen(false);
-    setSearching(false);
-    setSearchError(null);
   };
 
   return (
@@ -145,11 +114,12 @@ export default function HospitalAutocomplete({
         className={`rounded-xl border bg-white px-4 py-3 text-sm text-text ${
           nameError ? "mb-1 border-error" : "mb-3 border-border"
         }`}
-        placeholder="e.g., Apollo Hospital"
+        placeholder="Type the hospital name"
         placeholderTextColor="#9CA3AF"
         value={name}
         onChangeText={handleNameChange}
-        onBlur={onBlurName}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
         maxLength={120}
         editable={editable}
       />
@@ -158,66 +128,40 @@ export default function HospitalAutocomplete({
         <Text className="mb-3 text-xs font-medium text-error">{nameError}</Text>
       ) : null}
 
-      {coords === null && (
-        <Text className="-mt-1.5 mb-3 text-xs text-muted">
-          Location unavailable, enter hospital manually
-        </Text>
-      )}
-
-      {dropdownOpen && coords !== null && !manualMode && (
-        <View className="mb-3 rounded-xl border border-border bg-white">
-          {searching && (
-            <Text className="px-4 py-3 text-sm text-muted">Searching…</Text>
-          )}
-
-          {!searching && searchError && (
-            <Text className="px-4 py-3 text-sm text-error">{searchError}</Text>
-          )}
-
-          {!searching && !searchError && hasSearched && results.length === 0 && (
-            <Text className="px-4 py-3 text-sm text-muted">
-              No hospitals found nearby
-            </Text>
-          )}
-
-          {!searching &&
-            !searchError &&
-            results.slice(0, 8).map((hospital, index) => (
-              <Pressable
-                key={hospital.id}
-                accessibilityRole="button"
-                accessibilityLabel={`Select ${hospital.name}`}
-                onPress={() => handleSelectHospital(hospital)}
-                className={`px-4 py-3 active:bg-red-50 ${
-                  index > 0 ? "border-t border-border" : ""
-                }`}
-              >
-                <View className="flex-row items-center justify-between gap-2">
-                  <Text
-                    className="flex-1 text-sm font-bold text-text"
-                    numberOfLines={1}
-                  >
-                    {hospital.name}
-                  </Text>
-                  <Text className="text-xs font-semibold text-primary">
-                    {hospital.distanceKm.toFixed(1)} km away
-                  </Text>
-                </View>
-                <Text className="mt-0.5 text-xs text-muted" numberOfLines={2}>
-                  {hospital.address || "Address not available"}
+      {suggestions.length > 0 && (
+        <View className="mb-3 overflow-hidden rounded-xl border border-border bg-white">
+          {suggestions.map((hospital, index) => (
+            <Pressable
+              key={hospital.id}
+              accessibilityRole="button"
+              accessibilityLabel={`Select ${hospital.name}`}
+              onPress={() => handleSelectHospital(hospital)}
+              className={`px-4 py-3 active:bg-red-50 ${
+                index > 0 ? "border-t border-border" : ""
+              }`}
+            >
+              <View className="flex-row items-center justify-between gap-2">
+                <Text
+                  className="flex-1 text-sm font-bold text-text"
+                  numberOfLines={1}
+                >
+                  {hospital.name}
                 </Text>
-              </Pressable>
-            ))}
-
-          <Pressable
-            accessibilityRole="button"
-            onPress={handleEnterManually}
-            className="border-t border-border px-4 py-2.5 active:bg-red-50"
-          >
-            <Text className="text-xs font-semibold text-primary">
-              Not listed? Enter manually
-            </Text>
-          </Pressable>
+                {hospital.distanceKm !== null ? (
+                  <Text className="text-xs font-semibold text-primary">
+                    {hospital.distanceKm < 1
+                      ? "< 1 km"
+                      : `${Math.round(hospital.distanceKm)} km`}
+                  </Text>
+                ) : null}
+              </View>
+              {hospital.address ? (
+                <Text className="mt-0.5 text-xs text-muted" numberOfLines={1}>
+                  {hospital.address}
+                </Text>
+              ) : null}
+            </Pressable>
+          ))}
         </View>
       )}
 
@@ -228,10 +172,11 @@ export default function HospitalAutocomplete({
         className={`rounded-xl border bg-white px-4 py-3 text-sm text-text ${
           cityError ? "mb-1 border-error" : "mb-4 border-border"
         }`}
-        placeholder="e.g., Indiranagar, Bengaluru"
+        placeholder="Type the town or city"
         placeholderTextColor="#9CA3AF"
         value={city}
         onChangeText={(text) => onChange({ name, city: text })}
+        onFocus={onFieldFocus}
         onBlur={onBlurCity}
         maxLength={100}
         editable={editable}

@@ -1,8 +1,12 @@
+import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import { useQuery } from "@tanstack/react-query";
-import { getCurrentUserProfile } from "@/api/users";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { getCurrentUserProfile, updateUserProfile } from "@/api/users";
+import { ButtonLoader } from "@/components/BloodLoader";
+import { useAuth } from "@/context/AuthContext";
+import { getCurrentLocationWithAddress } from "@/lib/location";
 import { NotificationBell } from "@/components/NotificationBell";
 import { queryKeys } from "@/lib/query-keys";
 
@@ -45,6 +49,40 @@ export default function HomeScreen() {
   });
 
   const firstName = profile?.name?.trim().split(/\s+/)[0];
+  const queryClient = useQueryClient();
+  const { setAuthUser } = useAuth();
+  const [locationMessage, setLocationMessage] = useState<string | null>(null);
+
+  const addLocation = useMutation({
+    mutationFn: async () => {
+      if (!profile) throw new Error("Profile not loaded");
+      const loc = await getCurrentLocationWithAddress();
+      if (!loc) return null;
+      return updateUserProfile(profile.id, {
+        latitude: loc.latitude,
+        longitude: loc.longitude,
+        ...(loc.city ? { city: loc.city } : {}),
+        ...(loc.state ? { state: loc.state } : {}),
+        ...(loc.address ? { address: loc.address } : {}),
+      });
+    },
+    onMutate: () => setLocationMessage(null),
+    onSuccess: (updated) => {
+      if (!updated) {
+        setLocationMessage(
+          "We couldn't get your location. Please allow location for DUA in your phone settings and try again.",
+        );
+        return;
+      }
+      queryClient.setQueryData(queryKeys.profile, updated);
+      setAuthUser(updated);
+    },
+    onError: () =>
+      setLocationMessage("Couldn't save your location. Check your connection and try again."),
+  });
+
+  const missingLocation =
+    profile != null && (profile.latitude == null || profile.longitude == null);
 
   return (
     <SafeAreaView className="flex-1 bg-[#FAF8F5]" edges={["top", "bottom"]}>
@@ -86,6 +124,30 @@ export default function HomeScreen() {
           </Text>
         </View>
 
+        {missingLocation ? (
+          <View className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+            <Text className="text-base font-bold text-text">📍 Add your location</Text>
+            <Text className="mt-1 text-sm leading-5 text-text">
+              Patients near you can only find you if your location is saved. Without
+              it, you won&apos;t get emergency requests.
+            </Text>
+            {locationMessage ? (
+              <Text className="mt-2 text-sm leading-5 text-error">{locationMessage}</Text>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => addLocation.mutate()}
+              disabled={addLocation.isPending}
+              className="mt-3 h-11 flex-row items-center justify-center rounded-xl bg-primary active:opacity-85"
+            >
+              {addLocation.isPending ? <ButtonLoader /> : null}
+              <Text className={`font-bold text-white ${addLocation.isPending ? "ml-2" : ""}`}>
+                {addLocation.isPending ? "Getting location..." : "Add my location"}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         <View className="mb-8 overflow-hidden rounded-3xl bg-[#B42335] p-6">
           <View className="absolute -right-5 -top-7 h-36 w-36 rounded-full border-[18px] border-white/10" />
           <Text className="text-sm font-semibold uppercase tracking-[2px] text-red-100">
@@ -108,7 +170,6 @@ export default function HomeScreen() {
 
         <View className="mb-4 flex-row items-end justify-between">
           <Text className="text-xl font-bold text-text">Your community</Text>
-          <Text className="text-sm text-muted">Here to help</Text>
         </View>
 
         <View className="mb-3 flex-row gap-3">

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
+  Alert,
   ScrollView,
   Switch,
   Text,
@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 import { useRouter } from "expo-router";
+import BloodLoader, { ButtonLoader } from "@/components/BloodLoader";
 import { updateMyProfile } from "@/api/users";
 import { BLOOD_GROUPS, type BloodGroup } from "@/constants/bloodGroups";
 import { useAuth } from "@/context/AuthContext";
@@ -95,7 +96,7 @@ export default function CompleteProfileScreen() {
     }
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (skipLocation = false) => {
     const trimmedName = name.trim();
     const cleanedPhone = phone.trim();
 
@@ -111,6 +112,19 @@ export default function CompleteProfileScreen() {
 
     if (!bloodGroup) {
       setError("Please select your blood group.");
+      return;
+    }
+
+    // Emergency requests only reach donors whose location is known.
+    if (latitude === undefined && !skipLocation) {
+      Alert.alert(
+        "Add your location?",
+        "Patients near you can only find you if we know roughly where you are. Without it, you won't get emergency requests.",
+        [
+          { text: "Skip for now", style: "cancel", onPress: () => void handleSubmit(true) },
+          { text: "Add location", onPress: () => void handleUseCurrentLocation() },
+        ],
+      );
       return;
     }
 
@@ -256,7 +270,7 @@ export default function CompleteProfileScreen() {
           className="flex-row items-center rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 active:opacity-70"
         >
           {locationLoading ? (
-            <ActivityIndicator size="small" color="#B42335" />
+            <BloodLoader size={20} />
           ) : (
             <Text className="text-xs font-bold text-[#B42335]">
               📍 Use Current Location
@@ -311,14 +325,14 @@ export default function CompleteProfileScreen() {
       ) : null}
 
       <TouchableOpacity
-        onPress={handleSubmit}
+        onPress={() => void handleSubmit()}
         disabled={loading}
         className={`mt-8 items-center rounded-xl bg-[#B42335] py-4 ${
           loading ? "opacity-70" : ""
         }`}
       >
         {loading ? (
-          <ActivityIndicator color="#FFFFFF" />
+          <ButtonLoader />
         ) : (
           <Text className="font-bold text-white">Save & Continue</Text>
         )}

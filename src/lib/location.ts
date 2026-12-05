@@ -8,32 +8,47 @@ export type LocationResult = {
   state: string | null;
 };
 
+// People move around, so don't trust an older cached position straight away.
+const RECENT_POSITION_MS = 5 * 60 * 1000;
+
 /**
  * Requests foreground location permission, retrieves GPS coordinates
- * (checking fast cached position first, then active fix with timeout),
+ * (checking a recent cached position first, then active fix with timeout),
  * and reverse-geocodes street address, city, and state.
+ * Pass `fresh` to skip the cached position and take a new reading.
  * Returns null gracefully if permission is denied or location is unavailable.
  */
-export async function getCurrentLocationWithAddress(): Promise<LocationResult | null> {
+export async function getCurrentLocationWithAddress({
+  fresh = false,
+}: { fresh?: boolean } = {}): Promise<LocationResult | null> {
   try {
     const { status } = await Location.requestForegroundPermissionsAsync();
     if (status !== "granted") {
       return null;
     }
 
-    // 1. Try last known position first (returns instantly on emulators and devices)
-    let location = await Location.getLastKnownPositionAsync().catch(() => null);
+    // 1. Try a recent last known position first (returns instantly)
+    let location = fresh
+      ? null
+      : await Location.getLastKnownPositionAsync({
+          maxAge: RECENT_POSITION_MS,
+        }).catch(() => null);
 
-    // 2. If no cached position, request current position with a 6-second timeout
+    // 2. If there is no recent position, request current position with a 6-second timeout
     if (!location) {
       location = await Promise.race([
         Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.Balanced,
-        }),
+        }).catch(() => null),
         new Promise<null>((resolve) =>
           setTimeout(() => resolve(null), 6000),
         ),
       ]);
+    }
+
+    // 3. An older position is still better than none, unless a new one was asked for
+    if (!location && !fresh) {
+      location = await Location.getLastKnownPositionAsync().catch(() => null);
     }
 
     if (!location) {
