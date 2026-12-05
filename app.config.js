@@ -1,8 +1,9 @@
 module.exports = {
   expo: {
     name: "DUA",
-    slug: "blood_sample",
-    version: "1.0.0",
+    slug: "bloodsample",
+    owner: "ilm-foundations-team",
+    version: "1.0.2",
     orientation: "portrait",
     icon: "./assets/images/icon.png",
     scheme: "bloodsample",
@@ -12,7 +13,7 @@ module.exports = {
     },
     android: {
       package: "com.syedanasquadri.bloodsample",
-      versionCode: 1,
+      versionCode: 3,
       googleServicesFile: "./google-services.json",
       adaptiveIcon: {
         backgroundColor: "#FAF8F5",
@@ -37,7 +38,7 @@ module.exports = {
         {
           backgroundColor: "#FAF8F5",
           image: "./assets/images/splash-icon.png",
-          imageWidth: 76,
+          imageWidth: 120,
         },
       ],
       "expo-image",
@@ -46,7 +47,7 @@ module.exports = {
       [
         "expo-notifications",
         {
-          icon: "./assets/images/icon.png",
+          icon: "./assets/images/notification-icon.png",
           color: "#B42335",
         },
       ],
@@ -67,7 +68,7 @@ module.exports = {
     extra: {
       router: {},
       eas: {
-        projectId: "fee93067-d46c-46f6-b37a-a044cd11ac2b",
+        projectId: "29116094-3add-4484-b700-f637bc8c2621",
       },
     },
   },

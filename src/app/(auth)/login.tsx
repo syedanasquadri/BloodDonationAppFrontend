@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  ActivityIndicator,
+  Linking,
   Platform,
   Text,
   TouchableOpacity,
@@ -12,12 +12,20 @@ import {
   isErrorWithCode,
   statusCodes,
 } from "@react-native-google-signin/google-signin";
+import { ButtonLoader } from "@/components/BloodLoader";
 import { loginWithGoogle } from "@/api/auth";
+import { API_URL } from "@/api/config";
 import { useAuth } from "@/context/AuthContext";
 import { saveAuthTokens } from "@/lib/token-storage";
 
 const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim() ?? "";
+
+const openLegalPage = (path: "/terms" | "/privacy") => {
+  Linking.openURL(`${API_URL}${path}`).catch((err) =>
+    console.warn("Could not open legal page:", err),
+  );
+};
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -107,8 +115,8 @@ export default function LoginScreen() {
         Every drop brings us closer.
       </Text>
       <Text className="mt-3 text-base leading-6 text-gray-500">
-        Sign in with your Google account to connect with verified donors and
-        patients nearby.
+        Sign in with your Google account to connect with donors and patients
+        nearby.
       </Text>
 
       {/* Continue with Google */}
@@ -120,7 +128,7 @@ export default function LoginScreen() {
         }`}
       >
         {loading ? (
-          <ActivityIndicator color="#FFFFFF" />
+          <ButtonLoader />
         ) : (
           <Text className="text-base font-bold text-white">
             Continue with Google
@@ -137,6 +145,25 @@ export default function LoginScreen() {
       <Text className="mt-8 text-center text-xs leading-5 text-gray-500">
         Your contact details are only shared with a requester or donor when a
         donation request is accepted.
+      </Text>
+      <Text className="mt-4 text-center text-xs leading-5 text-gray-500">
+        By continuing, you agree to our{" "}
+        <Text
+          accessibilityRole="link"
+          className="font-semibold text-[#B42335] underline"
+          onPress={() => openLegalPage("/terms")}
+        >
+          Terms of Service
+        </Text>{" "}
+        and{" "}
+        <Text
+          accessibilityRole="link"
+          className="font-semibold text-[#B42335] underline"
+          onPress={() => openLegalPage("/privacy")}
+        >
+          Privacy Policy
+        </Text>
+        .
       </Text>
     </View>
   );

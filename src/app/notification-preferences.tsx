@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   Switch,
@@ -15,6 +14,7 @@ import {
   updateNotificationPreferences,
   type NotificationPreferences,
 } from "@/api/notifications";
+import BloodLoader from "@/components/BloodLoader";
 import { queryKeys } from "@/lib/query-keys";
 
 const DEFAULT_PREFERENCES: NotificationPreferences = {
@@ -96,10 +96,7 @@ export default function NotificationPreferencesScreen() {
 
       {isLoading ? (
         <View className="flex-1 items-center justify-center">
-          <ActivityIndicator size="large" color="#B42335" />
-          <Text className="mt-3 text-sm text-gray-500">
-            Loading preferences...
-          </Text>
+          <BloodLoader message="Loading preferences..." />
         </View>
       ) : (
         <ScrollView className="flex-1 px-5 py-6">

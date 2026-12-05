@@ -13,7 +13,7 @@ export default function Button({
 }: ButtonProps) {
   return (
     <Pressable
-      className={`h-[52px] items-center justify-center rounded-xl bg-primary ${disabled ? "bg-muted" : "bg-primary"}`}
+      className={`h-[52px] items-center justify-center rounded-xl ${disabled ? "bg-primary opacity-40" : "bg-primary"}`}
       onPress={onPress}
       disabled={disabled}
     >
