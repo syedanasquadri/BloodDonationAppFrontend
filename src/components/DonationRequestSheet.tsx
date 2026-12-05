@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -14,6 +13,7 @@ import {
   getBloodGroupLabel,
   type BloodGroup,
 } from "@/constants/bloodGroups";
+import { ButtonLoader } from "@/components/BloodLoader";
 import type { DonorSearchResult } from "@/types/donorTypes";
 import {
   setPendingDonationRequestDetails,
@@ -80,7 +80,9 @@ export default function DonationRequestSheet({
   onClose,
   onConfirm,
 }: Props) {
-  const isBroadcastMode = Boolean(broadcastBloodGroup || allowBloodGroupSelection);
+  const isBroadcastMode = Boolean(
+    broadcastBloodGroup || allowBloodGroupSelection,
+  );
   const insets = useSafeAreaInsets();
   const [selectedBloodGroup, setSelectedBloodGroup] = useState<BloodGroup>(
     broadcastBloodGroup ?? "A_POSITIVE",
@@ -98,6 +100,18 @@ export default function DonationRequestSheet({
     lon: number;
   } | null>(null);
   const locationRequestedRef = useRef(false);
+  const scrollRef = useRef<ScrollView>(null);
+  const hospitalFieldY = useRef(0);
+
+  // Once the keyboard has opened, bring the hospital fields to the top of the form.
+  const scrollToHospitalField = () => {
+    setTimeout(() => {
+      scrollRef.current?.scrollTo({
+        y: Math.max(0, hospitalFieldY.current - 12),
+        animated: true,
+      });
+    }, 300);
+  };
 
   useEffect(() => {
     if (!visible || userCoords !== undefined || locationRequestedRef.current) {
@@ -210,10 +224,9 @@ export default function DonationRequestSheet({
       statusBarTranslucent
       onRequestClose={dismiss}
     >
-      <KeyboardAvoidingView
-        className="flex-1 justify-end"
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-      >
+      {/* "padding" on Android too: inside a Modal the window is not resized,
+          so the sheet has to be lifted above the keyboard itself. */}
+      <KeyboardAvoidingView className="flex-1 justify-end" behavior="padding">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close donation request confirmation"
@@ -239,15 +252,16 @@ export default function DonationRequestSheet({
           </View>
 
           <ScrollView
+            ref={scrollRef}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
             <Text className="text-2xl font-bold text-text">
-              {isBroadcastMode ? "Emergency Broadcast" : "Send a request?"}
+              {isBroadcastMode ? "Emergency request" : "Send a request?"}
             </Text>
             <Text className="mb-4 mt-1 text-sm leading-5 text-muted">
               {isBroadcastMode
-                ? "Sends urgent alerts to the 10 nearest compatible donors and expands every 5 minutes until accepted."
+                ? "We alert the 10 nearest matching donors at once. If nobody accepts, we alert 10 more every 5 minutes."
                 : "Your donation request will be sent directly to this donor."}
             </Text>
 
@@ -286,23 +300,25 @@ export default function DonationRequestSheet({
               </View>
             )}
 
-            {isBroadcastMode && !allowBloodGroupSelection && broadcastBloodGroup && (
-              <View className="mb-4 flex-row items-center justify-between rounded-2xl border border-red-200 bg-red-50/70 p-4">
-                <View className="mr-3 flex-1">
-                  <Text className="text-xs font-semibold uppercase tracking-wide text-red-700">
-                    Emergency Wave 1
-                  </Text>
-                  <Text className="mt-1 text-base font-bold text-text">
-                    10 nearest compatible donors
-                  </Text>
+            {isBroadcastMode &&
+              !allowBloodGroupSelection &&
+              broadcastBloodGroup && (
+                <View className="mb-4 flex-row items-center justify-between rounded-2xl border border-red-200 bg-red-50/70 p-4">
+                  <View className="mr-3 flex-1">
+                    <Text className="text-xs font-semibold uppercase tracking-wide text-red-700">
+                      Alerting first
+                    </Text>
+                    <Text className="mt-1 text-base font-bold text-text">
+                      10 nearest matching donors
+                    </Text>
+                  </View>
+                  <View className="rounded-full bg-white px-4 py-2 border border-red-200">
+                    <Text className="font-bold text-primary">
+                      {getBloodGroupLabel(selectedBloodGroup)}
+                    </Text>
+                  </View>
                 </View>
-                <View className="rounded-full bg-white px-4 py-2 border border-red-200">
-                  <Text className="font-bold text-primary">
-                    {getBloodGroupLabel(selectedBloodGroup)}
-                  </Text>
-                </View>
-              </View>
-            )}
+              )}
 
             {donor && (
               <View className="mb-4 rounded-2xl border border-border bg-white p-4">
@@ -315,7 +331,9 @@ export default function DonationRequestSheet({
                       {donor.name}
                     </Text>
                     {locationDetails ? (
-                      <Text className="mt-1 text-sm text-muted">{locationDetails}</Text>
+                      <Text className="mt-1 text-sm text-muted">
+                        {locationDetails}
+                      </Text>
                     ) : null}
                   </View>
                   <View className="rounded-full bg-red-50 px-4 py-2">
@@ -359,26 +377,33 @@ export default function DonationRequestSheet({
               })}
             </View>
 
-            <HospitalAutocomplete
-              coords={effectiveCoords}
-              name={hospitalName}
-              city={hospitalCity}
-              onChange={({ name, city }) => {
-                if (name !== hospitalName) {
-                  setNameTouched(true);
-                }
-                if (city !== hospitalCity) {
-                  setCityTouched(true);
-                }
-                setHospitalName(name);
-                setHospitalCity(city);
+            <View
+              onLayout={(event) => {
+                hospitalFieldY.current = event.nativeEvent.layout.y;
               }}
-              nameError={nameErrorMessage}
-              cityError={cityErrorMessage}
-              onBlurName={() => setNameTouched(true)}
-              onBlurCity={() => setCityTouched(true)}
-              editable={!sending}
-            />
+            >
+              <HospitalAutocomplete
+                onFieldFocus={scrollToHospitalField}
+                coords={effectiveCoords}
+                name={hospitalName}
+                city={hospitalCity}
+                onChange={({ name, city }) => {
+                  if (name !== hospitalName) {
+                    setNameTouched(true);
+                  }
+                  if (city !== hospitalCity) {
+                    setCityTouched(true);
+                  }
+                  setHospitalName(name);
+                  setHospitalCity(city);
+                }}
+                nameError={nameErrorMessage}
+                cityError={cityErrorMessage}
+                onBlurName={() => setNameTouched(true)}
+                onBlurCity={() => setCityTouched(true)}
+                editable={!sending}
+              />
+            </View>
 
             {error ? (
               <View className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3">
@@ -388,7 +413,7 @@ export default function DonationRequestSheet({
 
             <Pressable
               accessibilityRole="button"
-              className={`mb-3 h-[52px] items-center justify-center rounded-xl ${
+              className={`mb-3 h-[52px] flex-row items-center justify-center rounded-xl ${
                 sending
                   ? "bg-muted"
                   : !isFormValid
@@ -398,13 +423,14 @@ export default function DonationRequestSheet({
               onPress={handleConfirm}
               disabled={sending || (!donor && !isBroadcastMode) || !isFormValid}
             >
-              <Text className="font-bold text-white">
+              {sending ? <ButtonLoader /> : null}
+              <Text className={`font-bold text-white ${sending ? "ml-2" : ""}`}>
                 {sending
                   ? isBroadcastMode
-                    ? "Sending Broadcast..."
+                    ? "Sending Request..."
                     : "Sending Request..."
                   : isBroadcastMode
-                    ? "Emergency Broadcast (10 Nearest Donors)"
+                    ? "Alert 10 nearest donors"
                     : "Confirm & Send Request"}
               </Text>
             </Pressable>

@@ -5,10 +5,29 @@ export type HospitalResult = {
   city: string;
   lat: number;
   lon: number;
-  distanceKm: number;
+  /** Null when the user's location is unknown. */
+  distanceKm: number | null;
 };
 
-export const SEARCH_RADIUS_M = 50000;
+export const MAX_SUGGESTIONS = 5;
+const NEARBY_RADIUS_KM = 50;
+// Wide enough to include the big city hospitals that small-town patients are sent to.
+const WIDE_RADIUS_KM = 300;
+// Map data for Hyderabad gives a ward instead of the city name.
+const HYDERABAD = { lat: 17.4, lon: 78.47, radiusKm: 30 };
+// Entries with no real name are no use as suggestions.
+const GENERIC_NAMES = new Set(["hospital", "clinic", "government hospital"]);
+const INDIA_BBOX = "68,6,97.5,37.5";
+// Hospitals are tagged in several different ways in OpenStreetMap.
+const PLACE_TAGS = [
+  "amenity:hospital",
+  "amenity:clinic",
+  "healthcare:hospital",
+  "healthcare:clinic",
+  "healthcare:blood_donation",
+  "healthcare:blood_bank",
+  "building:hospital",
+];
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const TIMEOUT_MS = 12000;
 const PHOTON_URL = "https://photon.komoot.io/api/";
@@ -70,19 +89,34 @@ export function haversineKm(
   return R * c;
 }
 
-function buildAddress(props: PhotonProperties): string {
-  const parts = [
-    props.housenumber,
-    props.street,
-    props.locality || props.district,
-    props.city,
-    props.state,
-    props.postcode,
-  ]
-    .map((part) => (typeof part === "string" ? part.trim() : ""))
-    .filter(Boolean);
+const clean = (part?: string): string => part?.trim() ?? "";
 
-  return parts.join(", ");
+function describePlace(
+  props: PhotonProperties,
+  lat: number,
+  lon: number,
+): { address: string; city: string } {
+  // "Ward 50 Begum Bazar" -> "Begum Bazar"
+  const area = clean(
+    props.locality || props.district?.replace(/^ward\s+\d+\s*/i, ""),
+  );
+  // "Nampally mandal" -> "Nampally"
+  const county = clean(
+    props.county?.replace(/\s+(mandal|taluka?|taluku|tehsil|subdistrict)$/i, ""),
+  );
+  const inHyderabad =
+    !props.city &&
+    haversineKm(HYDERABAD.lat, HYDERABAD.lon, lat, lon) <= HYDERABAD.radiusKm;
+  const town = inHyderabad ? "Hyderabad" : clean(props.city) || county || area;
+
+  const address = [clean(props.street), area, town, clean(props.state)].filter(
+    (part, index, parts) => part && parts.indexOf(part) === index,
+  );
+
+  return {
+    address: address.join(", "),
+    city: inHyderabad && area ? `${area}, ${town}` : town,
+  };
 }
 
 function createAbortError(): Error {
@@ -91,42 +125,37 @@ function createAbortError(): Error {
   return err;
 }
 
-export async function searchNearbyHospitals(
-  query: string,
-  lat: number,
-  lon: number,
-  signal?: AbortSignal,
-): Promise<HospitalResult[]> {
-  if (signal?.aborted) {
-    throw createAbortError();
-  }
+const normalize = (text: string): string =>
+  text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-    return [];
-  }
-
-  const trimmedQuery = query.trim();
-  const cacheKey = `${trimmedQuery.toLowerCase()}|${lat.toFixed(2)}|${lon.toFixed(2)}`;
-  const cached = searchCache.get(cacheKey);
-  if (cached) {
-    if (Date.now() - cached.timestamp < CACHE_TTL_MS) {
-      return cached.results;
-    }
-    searchCache.delete(cacheKey);
-  }
-
-  const radiusKm = SEARCH_RADIUS_M / 1000;
+function getSearchArea(
+  { lat, lon }: { lat: number; lon: number },
+  radiusKm: number,
+): string {
   const deltaLat = radiusKm / 111.32;
   const cosLat = Math.cos((lat * Math.PI) / 180);
   const deltaLon = cosLat > 1e-6 ? radiusKm / (111.32 * cosLat) : 180;
   const clamp = (value: number, min: number, max: number) =>
     Math.min(Math.max(value, min), max);
-  const minLon = clamp(lon - deltaLon, -180, 180);
-  const minLat = clamp(lat - deltaLat, -90, 90);
-  const maxLon = clamp(lon + deltaLon, -180, 180);
-  const maxLat = clamp(lat + deltaLat, -90, 90);
+  const bbox = [
+    clamp(lon - deltaLon, -180, 180),
+    clamp(lat - deltaLat, -90, 90),
+    clamp(lon + deltaLon, -180, 180),
+    clamp(lat + deltaLat, -90, 90),
+  ]
+    .map((value) => value.toFixed(6))
+    .join(",");
 
-  const url = `${PHOTON_URL}?q=${encodeURIComponent(trimmedQuery)}&lat=${lat}&lon=${lon}&bbox=${minLon.toFixed(6)},${minLat.toFixed(6)},${maxLon.toFixed(6)},${maxLat.toFixed(6)}&osm_tag=amenity:hospital&limit=20`;
+  return `&lat=${lat}&lon=${lon}&bbox=${bbox}`;
+}
+
+async function fetchPlaces(
+  query: string,
+  searchArea: string,
+  signal?: AbortSignal,
+): Promise<PhotonFeature[]> {
+  const tags = PLACE_TAGS.map((tag) => `&osm_tag=${tag}`).join("");
+  const url = `${PHOTON_URL}?q=${encodeURIComponent(query)}${searchArea}${tags}&lang=en&limit=20`;
 
   const requestController = new AbortController();
   let timedOut = false;
@@ -147,7 +176,7 @@ export async function searchNearbyHospitals(
       method: "GET",
       headers: {
         Accept: "application/json",
-        "User-Agent": "BloodConnect/1.0 (abbusufiyan753@gmail.com)",
+        "User-Agent": "DUA-BloodDonation/1.0",
       },
       signal: requestController.signal,
     });
@@ -186,17 +215,25 @@ export async function searchNearbyHospitals(
     signal?.removeEventListener("abort", onCallerAbort);
   }
 
-  const features = Array.isArray(data.features) ? data.features : [];
+  return Array.isArray(data.features) ? data.features : [];
+}
+
+/** Cleans up the raw places. Names containing every typed word come first, then the nearest. */
+function rankHospitals(
+  features: PhotonFeature[],
+  query: string,
+  coords: { lat: number; lon: number } | null,
+): { results: HospitalResult[]; fullMatches: number } {
   const deduped = new Map<string, HospitalResult>();
 
   for (const feature of features) {
     const props = feature.properties;
     const name = props?.name?.trim();
-    if (!name) continue;
+    if (!name || GENERIC_NAMES.has(normalize(name))) continue;
 
-    const coords = feature.geometry?.coordinates;
-    const elLon = coords?.[0];
-    const elLat = coords?.[1];
+    const position = feature.geometry?.coordinates;
+    const elLon = position?.[0];
+    const elLat = position?.[1];
 
     if (
       typeof elLat !== "number" ||
@@ -207,31 +244,27 @@ export async function searchNearbyHospitals(
       continue;
     }
 
-    const distanceKm = haversineKm(lat, lon, elLat, elLon);
-    if (distanceKm > SEARCH_RADIUS_M / 1000) {
-      continue;
-    }
+    const distanceKm = coords
+      ? haversineKm(coords.lat, coords.lon, elLat, elLon)
+      : null;
 
     const id =
       props?.osm_type && props?.osm_id !== undefined
         ? `${props.osm_type}/${props.osm_id}`
         : `${elLat.toFixed(6)},${elLon.toFixed(6)}:${name}`;
 
-    if (deduped.has(id)) {
+    const { address, city } = describePlace(props ?? {}, elLat, elLon);
+
+    // The same hospital is often mapped more than once.
+    const placeKey = `${normalize(name)}|${normalize(city)}`;
+    if (deduped.has(placeKey)) {
       continue;
     }
 
-    const city = (
-      props?.city ||
-      props?.district ||
-      props?.county ||
-      ""
-    ).trim();
-
-    deduped.set(id, {
+    deduped.set(placeKey, {
       id,
       name,
-      address: buildAddress(props ?? {}),
+      address,
       city,
       lat: elLat,
       lon: elLon,
@@ -239,10 +272,60 @@ export async function searchNearbyHospitals(
     });
   }
 
-  const results = Array.from(deduped.values()).sort(
-    (a, b) => a.distanceKm - b.distanceKm,
+  const words = normalize(query).split(" ");
+  const isFullMatch = (hospital: HospitalResult) => {
+    const text = normalize(`${hospital.name} ${hospital.city}`);
+    return words.every((word) => text.includes(word));
+  };
+  const byDistance = Array.from(deduped.values()).sort(
+    (a, b) => (a.distanceKm ?? 0) - (b.distanceKm ?? 0),
   );
+  const matches = byDistance.filter(isFullMatch);
 
-  searchCache.set(cacheKey, { timestamp: Date.now(), results });
-  return results;
+  return {
+    results: [...matches, ...byDistance.filter((item) => !matches.includes(item))],
+    fullMatches: matches.length,
+  };
+}
+
+/** Suggests hospitals matching the typed text, nearest first when the location is known. */
+export async function searchHospitals(
+  query: string,
+  coords: { lat: number; lon: number } | null,
+  signal?: AbortSignal,
+): Promise<HospitalResult[]> {
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+
+  const trimmedQuery = query.trim();
+  const cacheKey = `${trimmedQuery.toLowerCase()}|${coords ? `${coords.lat.toFixed(2)}|${coords.lon.toFixed(2)}` : "none"}`;
+  const cached = searchCache.get(cacheKey);
+  if (cached) {
+    if (Date.now() - cached.timestamp < CACHE_TTL_MS) {
+      return cached.results;
+    }
+    searchCache.delete(cacheKey);
+  }
+
+  const firstArea = coords
+    ? getSearchArea(coords, NEARBY_RADIUS_KM)
+    : `&bbox=${INDIA_BBOX}`;
+  let features = await fetchPlaces(trimmedQuery, firstArea, signal);
+  let ranked = rankHospitals(features, trimmedQuery, coords);
+
+  // The search service limits how often it can be used, so only look further when needed.
+  if (coords && ranked.fullMatches < MAX_SUGGESTIONS) {
+    try {
+      const wideArea = getSearchArea(coords, WIDE_RADIUS_KM);
+      features = features.concat(await fetchPlaces(trimmedQuery, wideArea, signal));
+      ranked = rankHospitals(features, trimmedQuery, coords);
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      return ranked.results;
+    }
+  }
+
+  searchCache.set(cacheKey, { timestamp: Date.now(), results: ranked.results });
+  return ranked.results;
 }
