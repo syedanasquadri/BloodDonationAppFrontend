@@ -16,7 +16,10 @@ import { API_URL } from "@/api/config";
 import { useAuth } from "@/context/AuthContext";
 import { queryKeys } from "@/lib/query-keys";
 import { getAccessToken } from "@/lib/token-storage";
-import { registerForPushNotificationsAsync } from "@/lib/push-notifications";
+import {
+  registerForPushNotificationsAsync,
+  setRegisteredPushToken,
+} from "@/lib/push-notifications";
 import {
   getNotifications,
   getUnreadNotificationCount,
@@ -276,6 +279,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
       tokenRef.current = token;
       setExpoPushToken(token);
+      setRegisteredPushToken(token);
 
       registerPushToken(token, Platform.OS).catch((err) => {
         console.warn("Failed to register push token with backend:", err);

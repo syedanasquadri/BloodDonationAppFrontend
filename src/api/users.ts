@@ -8,6 +8,10 @@ export type UserProfile = {
   phone: string | null;
   email?: string | null;
   isAvailable: boolean;
+  /** Paused after reports from other users; cannot send requests. */
+  isSuspended?: boolean;
+  /** When the donor last gave blood; they rest for 90 days after. */
+  lastDonatedAt?: string | null;
   address: string | null;
   city: string | null;
   state: string | null;
@@ -25,6 +29,7 @@ export type UpdateUserProfileInput = {
   bloodGroup?: BloodGroup;
   phone?: string;
   isAvailable?: boolean;
+  lastDonatedAt?: string | null;
   address?: string | null;
   city?: string | null;
   state?: string | null;
@@ -62,4 +67,9 @@ export const updateUserProfile = async (
   );
 
   return response.data;
+};
+
+/** Permanently deletes the signed-in user's account and their requests. */
+export const deleteMyAccount = async (userId: number): Promise<void> => {
+  await apiClient.delete(`/api/users/${userId}`);
 };

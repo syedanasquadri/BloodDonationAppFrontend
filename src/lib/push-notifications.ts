@@ -30,6 +30,14 @@ export const isRunningInExpoGo = (): boolean => {
  * Sets up Android notification channels, requests user permissions,
  * and retrieves the ExpoPushToken.
  */
+let registeredPushToken: string | null = null;
+
+/** The push token this phone registered with the server, if any. */
+export const getRegisteredPushToken = () => registeredPushToken;
+export const setRegisteredPushToken = (token: string | null) => {
+  registeredPushToken = token;
+};
+
 export async function registerForPushNotificationsAsync(): Promise<string | null> {
   if (Platform.OS === "web") {
     return null;
