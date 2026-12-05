@@ -1,16 +1,19 @@
 import "../global.css";
 import { useEffect } from "react";
-import { Platform } from "react-native";
+import { Platform, View } from "react-native";
 import {
   Stack,
   useNavigationContainerRef,
   useRouter,
   useSegments,
 } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import { GoogleSignin } from "@react-native-google-signin/google-signin";
 import { QueryClientProvider } from "@tanstack/react-query";
+import BloodLoader from "@/components/BloodLoader";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { NotificationProvider } from "@/context/NotificationContext";
+import { useUpdatePrompt } from "@/hooks/use-update-prompt";
 import { queryClient, subscribeAppFocusManager } from "@/lib/query-client";
 import {
   Sentry,
@@ -28,7 +31,8 @@ if (Platform.OS !== "web" && GOOGLE_WEB_CLIENT_ID) {
 }
 
 function RootNavigator() {
-  const { isAuthenticated, isLoading, needsOnboarding } = useAuth();
+  const { isAuthenticated, isLoading, needsOnboarding, profileWaitOver } =
+    useAuth();
   const router = useRouter();
   const segments = useSegments();
 
@@ -52,16 +56,30 @@ function RootNavigator() {
       return;
     }
 
-    if (
-      isAuthenticated &&
-      needsOnboarding === false &&
-      inAuthGroup
-    ) {
+    const atStartScreen = (segments as readonly string[]).length === 0;
+    // On a slow or failed connection, don't keep a signed-in user waiting.
+    const canOpenHome =
+      needsOnboarding === false || (needsOnboarding === null && profileWaitOver);
+
+    if (isAuthenticated && canOpenHome && (inAuthGroup || atStartScreen)) {
       router.replace("/home");
     }
-  }, [isAuthenticated, isLoading, needsOnboarding, segments, router]);
+  }, [
+    isAuthenticated,
+    isLoading,
+    needsOnboarding,
+    profileWaitOver,
+    segments,
+    router,
+  ]);
 
-  if (isLoading) return null;
+  if (isLoading) {
+    return (
+      <View className="flex-1 bg-[#FAF8F5]">
+        <BloodLoader fill size={72} />
+      </View>
+    );
+  }
 
   return (
     <Stack
@@ -74,6 +92,7 @@ function RootNavigator() {
 
 function Layout() {
   const navigationRef = useNavigationContainerRef();
+  useUpdatePrompt();
 
   useEffect(() => {
     if (isSentryEnabled && navigationRef) {
@@ -89,6 +108,8 @@ function Layout() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <NotificationProvider>
+          {/* Every screen has a light background. */}
+          <StatusBar style="dark" />
           <RootNavigator />
         </NotificationProvider>
       </AuthProvider>

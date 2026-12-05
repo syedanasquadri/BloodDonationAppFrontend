@@ -18,6 +18,7 @@ import { queryKeys } from "@/lib/query-keys";
 import { captureException } from "@/lib/sentry";
 import { subscribeToAuthInvalidation } from "./auth-events";
 import { sessionCoordinator } from "./session-coordinator";
+import { getRegisteredPushToken, setRegisteredPushToken } from "@/lib/push-notifications";
 
 const isOnboardingRequired = (profile: UserProfile): boolean => {
   if (typeof profile.needsOnboarding === "boolean") {
@@ -27,10 +28,16 @@ const isOnboardingRequired = (profile: UserProfile): boolean => {
   return !profile.phone?.trim() || profile.bloodGroup === null;
 };
 
+// How long to wait for the profile at startup before opening the app without it.
+const PROFILE_WAIT_MS = 6_000;
+const PROFILE_RETRY_MS = 15_000;
+
 interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   needsOnboarding: boolean | null;
+  /** The profile failed to load or is taking too long. */
+  profileWaitOver: boolean;
   user: UserProfile | null;
   refreshUser: () => Promise<UserProfile | null>;
   setAuthUser: (profile: UserProfile) => void;
@@ -44,6 +51,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [needsOnboarding, setNeedsOnboarding] = useState<boolean | null>(null);
+  const [profileWaitOver, setProfileWaitOver] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
 
   const setAuthUser = useCallback((profile: UserProfile) => {
@@ -67,12 +75,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [setAuthUser]);
 
   useEffect(() => {
-    if (isAuthenticated) {
-      void fetchProfile();
-    } else {
+    if (!isAuthenticated) {
       setUser(null);
       setNeedsOnboarding(null);
+      setProfileWaitOver(false);
+      return;
     }
+
+    let active = true;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const waitTimer = setTimeout(() => setProfileWaitOver(true), PROFILE_WAIT_MS);
+
+    const loadProfile = async () => {
+      const profile = await fetchProfile();
+      if (!active || profile) return;
+      setProfileWaitOver(true);
+      // Keep trying so onboarding is still checked once the connection is back.
+      retryTimer = setTimeout(() => void loadProfile(), PROFILE_RETRY_MS);
+    };
+    void loadProfile();
+
+    return () => {
+      active = false;
+      clearTimeout(waitTimer);
+      clearTimeout(retryTimer);
+    };
   }, [isAuthenticated, fetchProfile]);
 
   useEffect(() => {
@@ -122,8 +149,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const refreshToken =
         sessionCoordinator.latestRefreshToken ?? (await getRefreshToken());
       if (refreshToken) {
-        await logoutSession(refreshToken);
+        await logoutSession(refreshToken, getRegisteredPushToken());
       }
+      setRegisteredPushToken(null);
     } catch {
       console.warn("Server logout failed; clearing the local session.");
     } finally {
@@ -163,6 +191,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAuthenticated,
         isLoading,
         needsOnboarding,
+        profileWaitOver,
         user,
         refreshUser: fetchProfile,
         setAuthUser,

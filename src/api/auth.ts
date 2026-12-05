@@ -34,6 +34,13 @@ export const loginWithGoogle = async (
   return response.data;
 };
 
-export const logoutSession = async (refreshToken: string): Promise<void> => {
-  await apiClient.post("/api/auth/logout", { refreshToken });
+export const logoutSession = async (
+  refreshToken: string,
+  pushToken?: string | null,
+): Promise<void> => {
+  // Sending the push token stops this phone getting the account's notifications.
+  await apiClient.post("/api/auth/logout", {
+    refreshToken,
+    ...(pushToken ? { pushToken } : {}),
+  });
 };

@@ -3,7 +3,7 @@ module.exports = {
     name: "DUA",
     slug: "bloodsample",
     owner: "ilm-foundations-team",
-    version: "1.0.2",
+    version: "1.0.4",
     orientation: "portrait",
     icon: "./assets/images/icon.png",
     scheme: "bloodsample",
@@ -13,7 +13,7 @@ module.exports = {
     },
     android: {
       package: "com.syedanasquadri.bloodsample",
-      versionCode: 3,
+      versionCode: 5,
       googleServicesFile: "./google-services.json",
       adaptiveIcon: {
         backgroundColor: "#FAF8F5",
