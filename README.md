@@ -12,6 +12,20 @@ DUA is not on the Play Store yet. Install the latest APK directly:
 
 Android will warn that the file comes from outside the Play Store. Allow installs from this source and continue. The app shows an "Update available" message when a newer version is published.
 
+## Screenshots
+
+| Sign in | Profile setup | Home | Find Blood |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/01-login.jpg" width="200"> | <img src="docs/screenshots/02-complete-profile.jpg" width="200"> | <img src="docs/screenshots/03-home.jpg" width="200"> | <img src="docs/screenshots/04-find-blood.jpg" width="200"> |
+
+| Nearby donors | Emergency request | Finding a donor | Donor accepted |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/05-donors.jpg" width="200"> | <img src="docs/screenshots/06-emergency-request.jpg" width="200"> | <img src="docs/screenshots/07-finding-donor.jpg" width="200"> | <img src="docs/screenshots/08-my-requests.jpg" width="200"> |
+
+| Received request | Request accepted | My Profile | Notifications |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/09-received-request.jpg" width="200"> | <img src="docs/screenshots/10-request-accepted.jpg" width="200"> | <img src="docs/screenshots/11-profile.jpg" width="200"> | <img src="docs/screenshots/12-notifications.jpg" width="200"> |
+
 ## How it works
 
 **When you need blood**
